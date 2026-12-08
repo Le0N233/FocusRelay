@@ -25,6 +25,12 @@ Checked on **8 December 2026** with Windows PowerShell 5.1. These fixtures make 
 
 The README screenshot is generated with synthetic records and an illustrative OpenAI selection. Reproduce it with `powershell -NoProfile -File tests/Test-AiReviewLayout.ps1 -Preview -CapturePath assets/ai-review-preview.png`.
 
+### Refreshed interface
+
+The EXE preview fixture rendered the rounded desk panels, inset inputs, monitoring badge and updated illustration at 100%, 125%, 150% and 200% layout scales. The review fixture checked the context/rules switch, scrollbar appearance on overflow, resizing, decision edits and the resulting focus total. README images use the client area only. These are layout and behaviour fixtures on one monitor.
+
+The frameless-window checks exercised the desk's minimize and restore flow, the caption-only Escape handler, and the maximized bounds against the current monitor's working area. The four layout scales passed with the caption strip outside the review layout. A Windows 11 desktop check also exercised dragging the desk, resizing history from its bottom-right corner, double-clicking the history caption to maximize and restore, and closing the review and confirmation windows with their caption buttons. Windows 10 and physical cross-monitor moves remain unverified.
+
 ## Passed automated checks
 
 | Check | Result |
@@ -38,6 +44,10 @@ The README screenshot is generated with synthetic records and an illustrative Op
 | Rules editor: normalisation, save, preservation and cancel | Passed |
 | Desk states: focus credits versus elapsed time, pause, break and fresh page | Passed in the EXE smoke test |
 | Taskbar minimise/restore checks | Passed in the EXE smoke test |
+
+## Windows release package
+
+On **9 December 2026**, all nine standalone test scripts and the EXE smoke test passed. The AI settings fixture verified that OpenAI opens first and that a saved Zhipu key only changes the Zhipu settings. The packaged ZIP contained 21 files, excluded stale output and a credential fixture, and passed the EXE smoke test after extraction to a clean folder. This release check made no live provider requests.
 
 ## DPI fixtures
 

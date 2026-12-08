@@ -1,5 +1,6 @@
 ﻿function Get-StudyPlan([double]$FocusMinutes, [double]$BreakMinutes, [string]$Mode, [double]$Value) {
- if ($FocusMinutes -le 0 -or $FocusMinutes -gt 1440 -or $BreakMinutes -le 0 -or $BreakMinutes -gt 180) { throw 'Study hours: greater than 0, at most 24. Break minutes: greater than 0, at most 180.' }
+ if ($FocusMinutes -le 0 -or $FocusMinutes -gt 1440) { throw 'Set a focus goal above zero and up to 24 hours.' }
+ if ($BreakMinutes -le 0 -or $BreakMinutes -gt 180) { throw 'Set each break above zero and up to 180 minutes.' }
  $focusSeconds = [int][math]::Round($FocusMinutes * 60)
  $breakSeconds = [int][math]::Round($BreakMinutes * 60)
  if ($Mode -eq 'breaks') {

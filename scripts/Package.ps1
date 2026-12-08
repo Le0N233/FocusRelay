@@ -3,17 +3,23 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!$BuildDirectory){$BuildDirectory=Join-Path $root 'artifacts/FocusRelay'}
 if(!$ArchivePath){$ArchivePath=Join-Path $root 'artifacts/FocusRelay-win-x64.zip'}
-if(!(Test-Path (Join-Path $BuildDirectory 'FocusRelay.exe'))){throw 'Build FocusRelay before packaging.'}
+$runtimeFiles=@('FocusRelay.exe','FocusRelay.exe.config','app/FocusRelay.ps1','app/Initialize-FocusRelay.ps1',
+ 'app/config.example.json','app/assets/FocusRelay.ico','app/tests/Test-DeskView.ps1','app/tests/Test-AiReviewIntegration.ps1')
+foreach($folder in @('modules','ui')){
+ $runtimeFiles+=@(Get-ChildItem -LiteralPath (Join-Path $root "src/app/$folder") -File | Where-Object Extension -in @('.ps1','.cs') | ForEach-Object {"app/$folder/$($_.Name)"})
+}
+foreach($relative in $runtimeFiles){
+ if(!(Test-Path -LiteralPath (Join-Path $BuildDirectory $relative) -PathType Leaf)){throw "Build FocusRelay before packaging. Missing $relative."}
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 $null=[IO.Directory]::CreateDirectory((Split-Path $ArchivePath))
 if(Test-Path -LiteralPath $ArchivePath){Remove-Item -LiteralPath $ArchivePath}
 $zip=[IO.Compression.ZipFile]::Open($ArchivePath,[IO.Compression.ZipArchiveMode]::Create)
 try{
- foreach($file in Get-ChildItem -LiteralPath $BuildDirectory -File -Recurse -Force){
-  $relative=$file.FullName.Substring($BuildDirectory.TrimEnd('\','/').Length+1).Replace('\','/')
-  if($relative -match '(^|/)(data|\.test-data|logs|backup-[^/]*)(/|$)' -or $relative -match '(^|/)config\.json($|\.)'){continue}
-  $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file.FullName,('FocusRelay/'+$relative),[IO.Compression.CompressionLevel]::Optimal)
+ foreach($relative in $runtimeFiles){
+  $path=Join-Path $BuildDirectory $relative
+  $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$path,('FocusRelay/'+$relative),[IO.Compression.CompressionLevel]::Optimal)
  }
 }finally{$zip.Dispose()}
 Get-FileHash -Algorithm SHA256 $ArchivePath

@@ -356,9 +356,9 @@ function Get-AiReviewErrorMessage([int]$Status, [string]$ResponseText, [string]$
     if ($code) { $heading += " (provider code $code)" }
     $providerCode = if ($Provider -eq 'Zhipu') { $code } else { '' }
     $detail = switch ($providerCode) {
-        '1000' { 'Authentication failed. Recheck the API key for the selected provider in Settings > AI review.' }
+        '1000' { 'Authentication failed. Recheck the API key for the selected provider in Settings > AI settings.' }
         '1001' { 'The server did not receive authentication. Check the selected API settings and any proxy.' }
-        '1003' { 'The authentication token has expired. Obtain a valid key and update it in Settings > AI review.' }
+        '1003' { 'The authentication token has expired. Obtain a valid key and update it in Settings > AI settings.' }
         '1005' { 'The provider requires additional authentication. Check your provider account.' }
         '1113' { 'The provider reports an account balance issue. Check your provider account.' }
         '1220' { 'This key does not have permission to access the requested API.' }

@@ -8,5 +8,4 @@ public static class GuardDpi {
 }
 '@
 try {$null=[GuardDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))} catch {}
-Add-Type -Path (Join-Path $PSScriptRoot 'DeskScene.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms
-Add-Type -Path (Join-Path $PSScriptRoot 'RelayButton.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms
+Add-Type -Path @((Join-Path $PSScriptRoot 'DeskScene.cs'),(Join-Path $PSScriptRoot 'RelayButton.cs'),(Join-Path $PSScriptRoot 'RelayWindow.cs')) -ReferencedAssemblies System.Drawing,System.Windows.Forms

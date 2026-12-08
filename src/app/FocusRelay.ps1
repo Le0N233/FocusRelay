@@ -100,7 +100,7 @@ $form=New-Object DeskWindow
 $form.Text='FocusRelay - Pomodoro & focus reminders'
 $form.Size=New-Object Drawing.Size(740,920)
 $form.AutoScroll=$true
-$form.StartPosition='CenterScreen'; $form.FormBorderStyle='FixedDialog'; $form.MaximizeBox=$false
+$form.StartPosition='CenterScreen'; $form.MinimizeBox=$true; $form.MaximizeBox=$false
 $form.Font=New-Object Drawing.Font('Segoe UI',10)
 function Add-Label($Text,$X,$Y,$Width,$Height) {
  $label=New-Object Windows.Forms.Label; $label.Text=$Text
@@ -119,7 +119,10 @@ function Add-Input($Text,$X,$Y) {
 }
 $null=Add-Label 'Your study plan' 20 15 680 30
 $null=Add-Label 'Study hours (breaks excluded)' 20 55 270 26
-$total=Add-Input $(if ($script:config.totalStudyHours) {[string]$script:config.totalStudyHours} else {'2'}) 305 55
+$savedFocusSeconds=if ($script:config.totalStudyHours) {[math]::Round([double]$script:config.totalStudyHours*3600)} else {7200}
+$totalHours=Add-Input ([string][math]::Floor($savedFocusSeconds/3600)) 305 55
+$totalMinutes=Add-Input (($savedFocusSeconds%3600/60).ToString('0.####')) 421 55
+$totalHours.AccessibleName='Focus goal hours'; $totalMinutes.AccessibleName='Focus goal minutes'
 $null=Add-Label 'Each break: minutes (fixed)' 20 95 270 26
 $recess=Add-Input $(if ($script:config.breakMinutes) {[string]$script:config.breakMinutes} else {'5'}) 305 95
 $null=Add-Label 'Number of breaks' 20 135 270 26
@@ -128,8 +131,17 @@ $null=Add-Label 'Each focus session: minutes' 20 175 270 26
 $session=Add-Input ([string]$script:config.sessionMinutes) 305 175
 $preview=Add-Label '' 20 220 680 55; $preview.ForeColor=[Drawing.Color]::DarkSlateBlue
 $status=Add-Label 'Ready. Click Start to begin.' 20 285 680 50
-$health=Add-Label 'Chrome URL detection needs ActivityWatch Web Watcher.' 20 345 680 45
-$health.ForeColor=[Drawing.Color]::DarkRed
+$health=[RelayStatusBadge]::new()
+$form.Controls.Add($health)
+$monitorHelp=[Windows.Forms.ToolTip]::new()
+$form.Add_Disposed({$monitorHelp.Dispose()})
+function Set-MonitorBadge([string]$Caption,[string]$Details,[bool]$Active=$false,[bool]$OpenSettings=$false) {
+ if ($health.Text -eq $Details -and $health.Caption -eq $Caption -and $health.Active -eq $Active -and $health.OpensSettings -eq $OpenSettings) {return}
+ $health.Text=$Details; $health.Caption=$Caption; $health.Active=$Active
+ $health.OpensSettings=$OpenSettings
+ $monitorHelp.SetToolTip($health,$(if($OpenSettings){'Open Settings to find the Chrome extension.'}else{$Details}))
+}
+Set-MonitorBadge 'Browser URL plugin needed' 'Open Settings to set up browser URL tracking.' $false $true
 $notice=Add-Label '' 20 400 470 45; $notice.ForeColor=[Drawing.Color]::DarkRed
 $null=Add-Label 'Free phone reminders (ntfy)' 20 555 680 26
 $phoneCheck=New-Object Windows.Forms.CheckBox
@@ -156,8 +168,8 @@ $null=Add-Button 'Test phone' 235 680 150 {
  Send-Phone 'test'
 }
 $null=Add-Button 'Get ntfy app' 400 680 150 {Start-Process 'https://docs.ntfy.sh/subscribe/phone/'}
-$statsLabel=Add-Label 'Estimated focus: 0m | Distracted: 0m | Pending AFK: 0m | Unmeasured: 0m' 20 730 680 48
-$focusBar=New-Object Windows.Forms.ProgressBar
+$statsLabel=Add-Label 'Estimated focus: 0m | Distracted: 0m | Checking idle: 0m | No activity data: 0m' 20 730 680 48
+$focusBar=[RelayFocusBar]::new()
 $focusBar.Location=New-Object Drawing.Point(20,785); $focusBar.Size=New-Object Drawing.Size(680,18)
 $form.Controls.Add($focusBar)
 $null=Add-Label 'Focus estimate / elapsed study time. Breaks and paused time excluded.' 20 810 680 26
@@ -191,7 +203,7 @@ function Update-StatsView {
  $summary=Get-CombinedTotals
  Add-DailyFocus $script:daily $script:sessionId $summary.focusSeconds
  $dailyLabel.Text=('Today ({0}): estimated focus {1}' -f (Get-Date -Format 'yyyy-MM-dd'),(Format-StudyTime (Get-DailyFocusSeconds $script:daily)))
- $statsLabel.Text=('Estimated focus: {0} ({1}%) | Distracted: {2}`nPending AFK: {3} | Unmeasured: {4}' -f (Format-StudyTime $summary.focusSeconds),$summary.focusPercent,(Format-StudyTime $summary.distractedSeconds),(Format-StudyTime $summary.pendingSeconds),(Format-StudyTime $summary.unmeasuredSeconds)).Replace('`n',[Environment]::NewLine)
+ $statsLabel.Text=("Estimated focus: {0} ({1}%) | Distracted: {2}`r`nChecking idle: {3} | No activity data: {4}" -f (Format-StudyTime $summary.focusSeconds),$summary.focusPercent,(Format-StudyTime $summary.distractedSeconds),(Format-StudyTime $summary.pendingSeconds),(Format-StudyTime $summary.unmeasuredSeconds))
  $focusBar.Value=[int][math]::Min(100,[math]::Max(0,$summary.focusPercent))
 }
 function Save-StudySummary($Reason) {
@@ -250,6 +262,14 @@ function Read-Number($Text) {
  if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) { throw 'Enter finite numbers.' }
  return $value
 }
+function Read-FocusGoalMinutes {
+ $hours=if ([string]::IsNullOrWhiteSpace($totalHours.Text)) {0} else {Read-Number $totalHours.Text}
+ $minutes=if ([string]::IsNullOrWhiteSpace($totalMinutes.Text)) {0} else {Read-Number $totalMinutes.Text}
+ if ($hours -lt 0 -or $hours -ne [math]::Floor($hours) -or $minutes -lt 0 -or $minutes -ge 60) {
+  throw 'Enter whole hours and a minute value below 60.'
+ }
+ return ($hours*60+$minutes)
+}
 function Update-Plan($Source) {
  if ($script:updating -or $script:running) { return }
  $script:updating=$true
@@ -260,18 +280,24 @@ function Update-Plan($Source) {
   }
   if ($Source -in @('breaks','session')) { $script:mode=$Source }
   $valueText=if ($script:mode -eq 'breaks') {$breaks.Text} else {$session.Text}
-  $script:plan=Get-StudyPlan ((Read-Number $total.Text)*60) (Read-Number $recess.Text) $script:mode (Read-Number $valueText)
+  $script:plan=Get-StudyPlan (Read-FocusGoalMinutes) (Read-Number $recess.Text) $script:mode (Read-Number $valueText)
   $breaks.Text=[string]$script:plan.Breaks
   if ($script:mode -eq 'breaks') { $session.Text=[string][math]::Round($script:plan.SessionSeconds/60.0,4) }
   $preview.Text=('{0} focus sessions; {1} min each; last {2} min. {3} breaks x {4} min. Total elapsed: {5} min.' -f $script:plan.Sessions.Count,[math]::Round($script:plan.SessionSeconds/60.0,2),[math]::Round($script:plan.Sessions[-1]/60.0,2),$script:plan.Breaks,[math]::Round($script:plan.BreakSeconds/60.0,2),[math]::Round($script:plan.WallSeconds/60.0,2))
  } catch { $script:plan=$null; $preview.Text=$_.Exception.Message }
  finally { $script:updating=$false }
 }
-$total.Add_TextChanged({Update-Plan 'total'}); $recess.Add_TextChanged({Update-Plan 'recess'})
+$totalHours.Add_TextChanged({Update-Plan 'total'}); $totalMinutes.Add_TextChanged({Update-Plan 'total'}); $recess.Add_TextChanged({Update-Plan 'recess'})
 $breaks.Add_TextChanged({Update-Plan 'breaks'}); $session.Add_TextChanged({Update-Plan 'session'})
 $script:updating=$false; Update-Plan $script:mode
 $tray=New-Object Windows.Forms.NotifyIcon
-$tray.Icon=[Drawing.SystemIcons]::Information; $tray.Text='FocusRelay'; $tray.Visible=$true
+$tray.Text='FocusRelay'
+$iconPath=Join-Path $PSScriptRoot 'assets/FocusRelay.ico'
+if (Test-Path -LiteralPath $iconPath) {
+ $form.Icon=[Drawing.Icon]::new($iconPath)
+ $tray.Icon=[Drawing.Icon]::new($iconPath,[Windows.Forms.SystemInformation]::SmallIconSize)
+} else {$tray.Icon=$form.Icon}
+$tray.Visible=$true
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $show=$menu.Items.Add('Show FocusRelay'); $show.Add_Click({$form.Show(); $form.WindowState='Normal'; $form.Activate()})
 $stop=$menu.Items.Add('Stop plan'); $stop.Add_Click({Stop-Session -OfferReview})
@@ -297,7 +323,15 @@ function Notify-Study($Message,$Kind='distraction') {
   Write-GuardLog 'notification-submitted' @{kind=$Kind;title=$title;message=$Message}
  } catch {Write-GuardLog 'notification-error' @{kind=$Kind;error=$_.Exception.Message}}
 }
-function Set-PlanInputs($Enabled) { foreach ($control in @($total,$recess,$breaks,$session)) {$control.Enabled=$Enabled} }
+function Set-PlanInputs($Enabled) {
+ $bg=[Drawing.ColorTranslator]::FromHtml($(if($Enabled){'#FAFBF5'}else{'#F2F4ED'}))
+ foreach ($control in @($totalHours,$totalMinutes,$recess,$breaks,$session)) {
+  $control.ReadOnly=!$Enabled
+  $control.TabStop=$Enabled
+  $control.BackColor=$bg
+  if ($control.Parent -is [RelayField]) {$control.Parent.Invalidate()}
+ }
+}
 function Open-LastAiReview($Owner=$form) {
  if ($script:running) {return}
  try {
@@ -319,7 +353,7 @@ function Stop-Session([switch]$OfferReview) {
  $script:waitingBreak=$false; $beginBreak.Enabled=$false
  $script:state=New-GuardState; $pause.Text='Pause'; Set-PlanInputs $true
  $script:phoneState=New-PhoneState
- $status.Text='Stopped. ActivityWatch continues until you quit its own tray icon.'
+ $status.Text='Session stopped. Background activity sensor stays ready in the system tray.'
  if ($wasRunning) {Save-CurrentAiReview}
  if ($wasRunning -and $OfferReview -and $script:aiReviewEnabled -and $script:aiReview.Pages.Count) {Open-LastAiReview}
 }
@@ -335,7 +369,7 @@ $start=Add-Button 'Start' 20 460 95 {
   Update-Plan $script:mode
   if (!$script:plan) {throw $preview.Text}
   $script:config=Get-Content -Raw -LiteralPath (Join-Path $script:dataRoot 'config.json') | ConvertFrom-Json
-  $script:config | Add-Member -NotePropertyName totalStudyHours -NotePropertyValue (Read-Number $total.Text) -Force
+  $script:config | Add-Member -NotePropertyName totalStudyHours -NotePropertyValue ($script:plan.FocusSeconds/3600.0) -Force
   $script:config | Add-Member -NotePropertyName breakMinutes -NotePropertyValue (Read-Number $recess.Text) -Force
   $script:config | Add-Member -NotePropertyName breakCount -NotePropertyValue $script:plan.Breaks -Force
   $script:config | Add-Member -NotePropertyName sessionMinutes -NotePropertyValue ($script:plan.SessionSeconds/60.0) -Force
@@ -374,7 +408,7 @@ $pause=Add-Button 'Pause' 125 460 95 {
  }
 }
 $null=Add-Button 'Stop' 230 460 95 {Stop-Session -OfferReview}
-$null=Add-Button 'Test alert' 335 460 120 {Notify-Study 'Notification + sound test. Do Not Disturb can hide banners.' 'test'}
+$null=Add-Button 'Test desktop alert' 335 460 120 {Notify-Study 'Notification + sound test. Do Not Disturb can hide banners.' 'test'}
 $null=Add-Button 'Edit rules' 465 460 230 {
  if ($script:running -and !$script:paused) {
   $null=[Windows.Forms.MessageBox]::Show($form,'Pause your session before editing rules. This keeps your study statistics consistent.','Pause first')
@@ -462,7 +496,8 @@ $timer.Add_Tick({
   if ($phase.Kind -eq 'break' -and !$script:waitingBreak) {
    $script:aiReview.Previous=''
    $status.Text=('Break {0}/{1}: {2:mm\:ss} left. Reminders paused during recess.' -f ($phase.Index+1),$script:plan.Breaks,$remaining)
-   $health.Text='Next focus session starts automatically when this break ends.'; return
+   Set-MonitorBadge 'Reminders paused for break' 'Next focus session starts automatically when this break ends.' $true
+   return
   }
   $planElapsed=$elapsed
   $elapsed=Get-MonitorElapsed
@@ -485,7 +520,7 @@ $timer.Add_Tick({
    }
    $windowBucket=$script:buckets | Where-Object type -eq 'currentwindow' | Select-Object -First 1
    $window=if ($windowBucket) {Get-Latest $windowBucket} else {$null}
-   $health.Text='Waiting for fresh ActivityWatch foreground data.'; $health.ForeColor=[Drawing.Color]::DarkRed
+   $monitorCaption='Waiting for activity data'; $monitorDetails='Waiting for fresh ActivityWatch foreground data.'; $pluginNeeded=$false
    if (Test-FreshEvent $window $now) {
     $app=[string]$window.data.app; $title=[string]$window.data.title; $url=[string]$window.data.url
     if ($app -match '^(chrome|msedge|firefox|brave|opera|vivaldi)\.exe$') {
@@ -502,18 +537,19 @@ $timer.Add_Tick({
      if ($script:aiReviewEnabled -and $web -and $web.data.incognito -is [bool] -and !$web.data.incognito -and $idle -lt $script:config.idleSeconds) {
       $reviewActivity=Get-AiReviewActivity $app ([string]$web.data.title) $url $web.data.incognito
      }
-     if ($url) {$websiteReady=$true; $health.Text='Website detection active: '+([Uri]$url).Host; $health.ForeColor=[Drawing.Color]::DarkGreen}
-     else {$health.Text='Website reminders INACTIVE: URL unavailable. Check the Chrome extension.'}
+     if ($url) {$websiteReady=$true; $monitorCaption='Web monitoring active'; $monitorDetails='Website detection active: '+([Uri]$url).Host}
+     else {$monitorCaption='Browser URL plugin needed'; $monitorDetails='Open Settings to set up browser URL tracking.'; $pluginNeeded=$true}
     } else {
-     $health.Text="App monitoring active: $app. Idle threshold: $($script:config.idleSeconds)s."; $health.ForeColor=[Drawing.Color]::DarkGreen
+     $monitorCaption='App monitoring active'; $monitorDetails="App monitoring active: $app. Idle threshold: $($script:config.idleSeconds)s."
      if ($script:aiReviewEnabled -and $idle -lt $script:config.idleSeconds) {$reviewActivity=Get-AiReviewActivity $app $title}
     }
     $distraction=Get-Distraction $app $url $title $script:config
     $monitorKnown=($app -notmatch '^(chrome|msedge|firefox|brave|opera|vivaldi)\.exe$') -or $websiteReady
    }
+   Set-MonitorBadge $monitorCaption $monitorDetails $monitorKnown $pluginNeeded
   } catch {
    $reviewActivity=$null
-   $health.Text='ActivityWatch unavailable. Idle reminders still active.'; $health.ForeColor=[Drawing.Color]::DarkRed
+   Set-MonitorBadge 'ActivityWatch unavailable' 'ActivityWatch unavailable. Idle reminders still active.'
    $script:lastDiscovery=-100
    if ($elapsed-$script:lastErrorLog -gt 30) {Write-GuardLog 'monitor-error' @{error=$_.Exception.Message}; $script:lastErrorLog=$elapsed}
   }
@@ -547,24 +583,36 @@ $timer.Add_Tick({
 . (Join-Path $PSScriptRoot 'ui/ai-review-dialog.ps1')
 . (Join-Path $PSScriptRoot 'ui/desk-theme.ps1')
 $form.ShowInTaskbar=$true
-if(Test-Path (Join-Path $PSScriptRoot 'assets/FocusRelay.ico')) {$form.Icon=New-Object Drawing.Icon((Join-Path $PSScriptRoot 'assets/FocusRelay.ico'));$tray.Icon=$form.Icon}
 $form.Add_FormClosed({if ($script:running) {Stop-Session}; $timer.Stop(); $tray.Visible=$false; $tray.Dispose(); $script:httpClient.Dispose(); if ($script:aiReviewKey) {$script:aiReviewKey.Dispose()}; foreach ($key in $script:aiProviderKeys.Values) {$key.Dispose()}})
+function Save-ClientPreview($Window,[string]$Path) {
+ $origin=$Window.PointToScreen([Drawing.Point]::Empty)
+ $area=[Drawing.Rectangle]::new(($origin.X-$Window.Left),($origin.Y-$Window.Top),$Window.ClientSize.Width,$Window.ClientSize.Height)
+ $bitmap=[Drawing.Bitmap]::new($Window.Width,$Window.Height)
+ try {
+  $Window.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
+  $client=$bitmap.Clone($area,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+  try {$client.Save($Path,[Drawing.Imaging.ImageFormat]::Png)} finally {$client.Dispose()}
+ } finally {$bitmap.Dispose()}
+}
 if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
  if ($DeskPreview) {
   $form.Show(); [Windows.Forms.Application]::DoEvents()
-  $b=New-Object Drawing.Bitmap($form.Width,$form.Height)
-  $form.DrawToBitmap($b,(New-Object Drawing.Rectangle(0,0,$form.Width,$form.Height)))
-  $b.Save((Join-Path $script:dataRoot 'desk-preview.png')); $b.Dispose()
+  $form.ActiveControl=$null
+  $totalHours.DeselectAll(); $totalMinutes.DeselectAll()
+  Save-ClientPreview $form (Join-Path $script:dataRoot 'desk-preview.png')
   $dpiInfo=@{dpi=[GuardDpi]::GetDpiForWindow($form.Handle);scale=$form.LayoutScale;clientWidth=$form.ClientSize.Width;clientHeight=$form.ClientSize.Height;timerWidth=$scene.Width;timerHeight=$scene.Height;exe=[Diagnostics.Process]::GetCurrentProcess().MainModule.ModuleName}
-  foreach($control in @($start,$pause,$beginBreak,$total,$session,$recess,$breaks)){
+  foreach($control in @($start,$pause,$beginBreak,$totalHours,$totalMinutes,$session,$recess,$breaks)){
    if($control.Width -le 0 -or $control.Height -le 0 -or $control.Left -lt 0 -or $control.Top -lt 0){throw 'Invalid scaled control bounds'}
+  }
+  foreach($captionButton in @($deskMinimize,$deskClose)){
+   if (!$form.ClientRectangle.Contains($captionButton.Bounds) -or $captionButton.Bounds.IntersectsWith($setting.Bounds) -or $captionButton.Bounds.IntersectsWith($homeHistory.Bounds)) {throw 'Caption controls overlap the desk header or fall outside the window.'}
   }
   $dpiInfo|ConvertTo-Json|Set-Content (Join-Path $script:dataRoot 'dpi-verification.json')
   $phoneTopic.UseSystemPasswordChar=$true
   $script:deskSettings.Show($form);[Windows.Forms.Application]::DoEvents()
-  $sb=New-Object Drawing.Bitmap($script:deskSettings.Width,$script:deskSettings.Height)
-  $script:deskSettings.DrawToBitmap($sb,(New-Object Drawing.Rectangle(0,0,$sb.Width,$sb.Height)))
-  $sb.Save((Join-Path $script:dataRoot 'settings-preview.png'));$sb.Dispose();$script:deskSettings.Hide()
+  if ($script:deskSettings.Size -ne $script:deskSettings.ClientSize) {throw "Settings bounds differ from the client canvas: $($script:deskSettings.Size) versus $($script:deskSettings.ClientSize)."}
+  Save-ClientPreview $script:deskSettings (Join-Path $script:dataRoot 'settings-preview.png')
+  $script:deskSettings.Hide()
   $form.Hide(); $form.Dispose(); $tray.Dispose()
   if($created){$mutex.ReleaseMutex()};$mutex.Dispose(); exit
  }
@@ -572,7 +620,12 @@ if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
  if ($SmokeTest) {
   $script:config.phoneEnabled=$false
   $script:updating=$true; $recess.Text='5'; $script:updating=$false
-  $total.Text='2'; $breaks.Text='3'
+  $totalHours.Text='1'; $totalMinutes.Text='35'; $breaks.Text='3'
+  Update-Plan 'breaks'
+  if ($script:plan.FocusSeconds -ne 5700 -or $script:plan.SessionSeconds -ne 1425) {throw 'Hour and minute fields must combine into the focus goal.'}
+  $totalMinutes.Text='60'
+  if ($script:plan) {throw 'Minutes at 60 must be rejected.'}
+  $totalHours.Text='2'; $totalMinutes.Text='0'; $breaks.Text='3'
   Update-Plan 'breaks'
   if ($session.Text -ne '30' -or $script:plan.WallSeconds -ne 8100) {throw 'Forward-linked controls failed'}
   $session.Text='25'
@@ -581,7 +634,7 @@ if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
   if ($breaks.Text -ne '' -or $session.Text -ne '' -or $null -ne $script:plan) {throw 'Changing fixed break duration must clear both derived fields'}
   $breaks.Text='3'
   if ($session.Text -ne '30' -or $script:plan.WallSeconds -ne 9000) {throw 'Plan rebuild after fixed duration change failed'}
-  'Linked controls tested: forward, reverse, clear, rebuild.'
+  'Linked controls tested: hour/minute goal, minute validation, forward, reverse, clear, rebuild.'
   # Exercise the actual GUI click and timer handlers with local fixtures.
   $script:testApp='douyin.exe'; $script:testIdle=0; $script:testElapsed=0; $script:testNotices=@()
   function Ensure-ActivityWatch {}
@@ -665,10 +718,14 @@ if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
   [Windows.Forms.Application]::DoEvents()
   if (!$form.Visible) {throw 'Restored window unexpectedly hidden'}
   'Taskbar behavior tested: minimize does not hide, restore stays visible.'
-  $bitmap=New-Object Drawing.Bitmap($form.Width,$form.Height)
-  $form.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,$form.Width,$form.Height)))
-  $bitmap.Save((Join-Path $script:dataRoot 'smoke-preview.png'))
-  $bitmap.Dispose()
+  $badgeCheck=@{SettingsOpened=$false}
+  $script:deskSettings.Add_Shown({param($sender,$eventArgs) $badgeCheck.SettingsOpened=$true; $sender.Close()})
+  Set-MonitorBadge 'Browser URL plugin needed' 'Open Settings to set up browser URL tracking.' $false $true
+  $badgeClick=$health.GetType().GetMethod('OnClick',$flags)
+  $null=$badgeClick.Invoke($health,@([EventArgs]::Empty))
+  if (!$badgeCheck.SettingsOpened -or !$health.TabStop) {throw 'The browser plugin badge must open Settings and be keyboard reachable.'}
+  'Browser URL plugin badge opened Settings.'
+  Save-ClientPreview $form (Join-Path $script:dataRoot 'smoke-preview.png')
   $form.Hide()
  }
  if ($SmokeTest) {

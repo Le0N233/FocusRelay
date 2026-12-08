@@ -46,10 +46,6 @@ The desk scene makes the session state visible:
 - Pausing preserves the page. A break closes the book and shows steam above the cup.
 - Each new work interval starts a fresh page. Pages are a visual metaphor, not saved notes or collectibles.
 
-![Test-data previews of session start, credited estimated focus and a break](assets/desk-states.png)
-
-*These state previews use test data. They are not a record of real attention, learning or productivity.*
-
 ## Display scaling (DPI)
 
 The EXE declares **Per-Monitor V2 DPI awareness**. Window layout, fonts and the desk illustration scale for the display; the main and settings windows handle DPI changes and allow scrolling when the layout exceeds the available work area.
@@ -66,10 +62,10 @@ The optional post-session integration uses a provider API for relevance suggesti
 
 ## Run the Windows app
 
-1. Extract the **complete Windows portable ZIP** into a writable folder. Keep the supplied `app/` folder and `FocusRelay.exe.config` beside the EXE. Settings and history are stored in `data/`.
+1. Download **`FocusRelay-win-x64.zip`** and extract it into a writable folder. Keep `app/` and `FocusRelay.exe.config` beside the EXE. Settings and history are stored in `data/`. [Latest Windows release](https://github.com/Le0N233/FocusRelay/releases/latest)
 2. Install and start **ActivityWatch Classic**, including its window watcher. This supplies foreground-application data.
-3. Open **`FocusRelay.exe`**. For Chrome webpage reminders, install ActivityWatch Web Watcher through **Settings → Chrome extension**.
-4. Start a focus session and check the status. **Website detection active** confirms URL coverage for the foreground browser; **App monitoring active** alone does not confirm webpage detection.
+3. Open **`FocusRelay.exe`**. Install **ActivityWatch Web Watcher** through **Settings → Chrome extension** for Chrome page reminders and browser activities in session review.
+4. Start a focus session. **Web monitoring active** confirms URL coverage for the foreground browser. **App monitoring active** confirms desktop-app coverage.
 
 The EXE opens the graphical application without a terminal window. It is a **portable launcher**, not an installer or a self-contained single-file application. ActivityWatch is a separate requirement and is not bundled.
 

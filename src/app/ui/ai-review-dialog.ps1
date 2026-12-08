@@ -1,5 +1,5 @@
 ﻿function New-ReviewWindow([string]$Title, [int]$Height) {
-    $window = [Windows.Forms.Form]::new()
+    $window = [RelayWindow]::new()
     $window.SuspendLayout()
     $window.Text = $Title
     # All dimensions below are authored at 96 DPI. Set the baseline explicitly
@@ -8,23 +8,27 @@
     $window.AutoScaleMode = 'Dpi'
     $window.Font = $form.Font
     $window.Icon = $form.Icon
-    $window.ClientSize = [Drawing.Size]::new(680,$Height)
-    $window.AutoScroll = $true
+    $window.ClientSize = [Drawing.Size]::new(680,($Height+30))
     $window.StartPosition = 'CenterParent'
-    $window.MaximizeBox = $false
+    $window.ShowInTaskbar = $false
+    $window.AddCaptionStrip()
+    $window.ContentPanel.AutoScroll = $true
     return $window
 }
 
-function Add-ReviewControl($Window, [string]$Type, [string]$Text, $X,$Y,$Width,$Height) {
-    $control = New-Object "Windows.Forms.$Type"
-    $control.Text = $Text
-    $control.SetBounds($X,$Y,$Width,$Height)
-    $Window.Controls.Add($control)
-    return $control
+function New-DialogField([Windows.Forms.TextBox]$Box) {
+    $field = [RelayField]::new($Box)
+    $field.Dock = 'Fill'
+    $field.Height = 34
+    $field.Margin = [Windows.Forms.Padding]::new(0,2,0,10)
+    $syncScale = { param($s,$e) $s.LayoutScale = [single]($s.DeviceDpi / 96.0); $s.PerformLayout(); $s.Invalidate() }
+    $field.Add_HandleCreated($syncScale)
+    $field.Add_SizeChanged($syncScale)
+    return $field
 }
 
 function Show-AiReviewSettings($Owner) {
-    $window = New-ReviewWindow 'FocusRelay - Optional AI review' 360
+    $window = New-ReviewWindow 'FocusRelay - Optional AI review' 410
     $window.BackColor = [Drawing.ColorTranslator]::FromHtml('#F5F5EC')
     $layout = [Windows.Forms.TableLayoutPanel]::new()
     $layout.Dock = 'Top'
@@ -32,8 +36,15 @@ function Show-AiReviewSettings($Owner) {
     $layout.AutoSizeMode = 'GrowAndShrink'
     $layout.ColumnCount = 1
     $layout.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,100)) | Out-Null
-    $layout.Padding = [Windows.Forms.Padding]::new(20)
-    $window.Controls.Add($layout)
+    $layout.Padding = [Windows.Forms.Padding]::new(22,12,22,20)
+    $window.ContentPanel.Controls.Add($layout)
+    $heading = [Windows.Forms.Label]::new()
+    $heading.Text = 'Optional AI review'
+    $heading.Font = [Drawing.Font]::new($window.Font.FontFamily,16,[Drawing.FontStyle]::Bold)
+    $heading.ForeColor = [Drawing.ColorTranslator]::FromHtml('#214333')
+    $heading.AutoSize = $true; $heading.Dock = 'Fill'
+    $heading.Margin = [Windows.Forms.Padding]::new(0,0,0,10)
+    $layout.Controls.Add($heading)
     foreach ($text in @(
         'Configure an API provider for AI review. Choose a model when you preview a session. Local preview works without an API key.',
         'When enabled, the latest 5 sessions are saved on this device: app names, window/page titles, website domains and estimated seconds. Private browser activity is excluded. Full URLs and document contents are not saved.',
@@ -44,22 +55,21 @@ function Show-AiReviewSettings($Owner) {
         $label.Text = $text
         $label.AutoSize = $true
         $label.Dock = 'Fill'
-        $label.Margin = [Windows.Forms.Padding]::new(0,0,0,12)
+        $label.ForeColor = [Drawing.ColorTranslator]::FromHtml('#345442')
+        $label.Margin = [Windows.Forms.Padding]::new(0,0,0,10)
         $layout.Controls.Add($label)
     }
-    $provider = [Windows.Forms.ComboBox]::new()
-    $provider.DropDownStyle = 'DropDownList'
+    $provider = [RelayPicker]::new()
     $provider.AccessibleName = 'API provider'
+    $provider.AutoSize = $true
     $provider.Dock = 'Fill'
-    $provider.Items.AddRange(@('Zhipu','OpenAI','Claude','DeepSeek'))
-    $provider.SelectedIndex = 0
+    $provider.Margin = [Windows.Forms.Padding]::new(0,0,0,8)
+    $provider.Items.AddRange(@('OpenAI','Claude','Zhipu','DeepSeek'))
     $layout.Controls.Add($provider)
     $keyField = [Windows.Forms.TextBox]::new()
-    $keyField.Dock = 'Fill'
-    $keyField.Margin = [Windows.Forms.Padding]::new(0,0,0,10)
     $keyField.UseSystemPasswordChar = $true
     $keyField.MaxLength = 512
-    $layout.Controls.Add($keyField)
+    $layout.Controls.Add((New-DialogField $keyField))
     $showKey = [Windows.Forms.CheckBox]::new()
     $showKey.Text = 'Show key'
     $showKey.AutoSize = $true
@@ -69,7 +79,6 @@ function Show-AiReviewSettings($Owner) {
     $rememberKey.Text = 'Remember API key and enable AI review on restart'
     $rememberKey.AutoSize = $true
     $rememberKey.Margin = [Windows.Forms.Padding]::new(0,0,0,12)
-    $rememberKey.Checked = [bool]($script:aiReviewKeyPath -and [IO.File]::Exists($script:aiReviewKeyPath))
     $rememberKey.Enabled = [bool]$script:aiReviewKeyPath
     $layout.Controls.Add($rememberKey)
     $feedback = [Windows.Forms.Label]::new()
@@ -77,17 +86,6 @@ function Show-AiReviewSettings($Owner) {
     $feedback.Dock = 'Fill'
     $feedback.Margin = [Windows.Forms.Padding]::new(0,0,0,16)
     $feedback.ForeColor = [Drawing.ColorTranslator]::FromHtml('#345442')
-    $feedback.Text = if ($script:aiReviewKeyLoadFailed) {
-        'Windows could not unlock the saved key. Enter it again to replace it, or clear Remember API key and apply.'
-    } elseif ($rememberKey.Checked -and $script:aiReviewKey) {
-        'A key is saved for this Windows account. Leave the field empty to reuse it.'
-    } elseif ($script:aiReviewEnabled -and $script:aiReviewKey) {
-        'AI review is enabled. A key is already held in memory. Leave the field empty to keep it. API access has not been verified here.'
-    } elseif ($script:aiReviewEnabled) {
-        'Local preview is enabled. Add an API key for your selected provider and click Enable review.'
-    } else {
-        'AI review is off. Add a key, or leave it empty to enable a local preview.'
-    }
     $layout.Controls.Add($feedback)
     $actions = [Windows.Forms.FlowLayoutPanel]::new()
     $actions.Dock = 'Fill'
@@ -125,9 +123,18 @@ function Show-AiReviewSettings($Owner) {
         $path = & $getCredentialPath
         $rememberKey.Checked = [bool]($path -and [IO.File]::Exists($path))
         $configured = if ($provider.SelectedItem -eq 'Zhipu') { $script:aiReviewKey } else { $script:aiProviderKeys[$provider.SelectedItem] }
-        $feedback.Text = if ($configured) { 'This provider has a key. Leave the field empty to keep it.' } else { 'Enter the API key for this provider.' }
+        $feedback.Text = if ($provider.SelectedItem -eq 'Zhipu' -and $script:aiReviewKeyLoadFailed) {
+            'Windows could not unlock the saved key. Enter it again to replace it, or clear Remember API key and apply.'
+        } elseif ($configured -and $rememberKey.Checked) {
+            'A key is saved for this Windows account. Leave the field empty to reuse it.'
+        } elseif ($configured) {
+            'This provider has a key in memory. Leave the field empty to keep it.'
+        } else {
+            'Enter an API key for this provider, or leave it empty to use local preview.'
+        }
         $enable.Enabled = $true; $enable.Text = 'Enable review'
     })
+    $provider.SelectedIndex = 0
     $off.Add_Click({
         $path = & $getCredentialPath
         try {
@@ -184,9 +191,7 @@ function Show-AiReviewSettings($Owner) {
         $script:aiReviewEnabled = $true
         $keyField.Clear()
         $showKey.Checked = $false
-        $feedback.Text = if ($activeKey -and !$isZhipu) {
-            'Key configured. Open Custom API and select a connection template to choose a model for this provider.'
-        } elseif ($rememberKey.Checked) {
+        $feedback.Text = if ($rememberKey.Checked -and $activeKey) {
             'AI review enabled. Your key is encrypted for this Windows account and will be loaded on restart. API access is verified when you send a review.'
         } elseif ($activeKey) {
             'AI review enabled. Click Done, then Review last session or stop a new session. Preview the activities and click Send for review to verify access with the selected provider.'
@@ -216,8 +221,11 @@ function Show-AiReviewSettings($Owner) {
     $fitContent = {
         $area = [Windows.Forms.Screen]::FromHandle($window.Handle).WorkingArea
         $window.PerformLayout()
-        $height = $layout.GetPreferredSize([Drawing.Size]::new($window.ClientSize.Width,0)).Height
-        $window.ClientSize = [Drawing.Size]::new($window.ClientSize.Width,[Math]::Min($height+4,$area.Height-100))
+        $height = $layout.GetPreferredSize([Drawing.Size]::new($window.ContentPanel.ClientSize.Width,0)).Height
+        $needed = $height + $window.CaptionHeight + $window.Padding.Vertical + 12
+        $maxH = $area.Height - 80
+        $window.ContentPanel.AutoScroll = ($needed -gt $maxH)
+        $window.ClientSize = [Drawing.Size]::new($window.ClientSize.Width,[Math]::Min($needed,$maxH))
     }
     $window.Add_Shown($fitContent)
     $feedback.Add_TextChanged($fitContent)
@@ -225,23 +233,30 @@ function Show-AiReviewSettings($Owner) {
 }
 
 function Show-CustomAiSettings($Owner) {
-    $window = New-ReviewWindow 'FocusRelay - Custom API' 470
+    $window = New-ReviewWindow 'FocusRelay - Custom API' 510
     $layout = [Windows.Forms.TableLayoutPanel]::new()
     $layout.Dock='Top'; $layout.AutoSize=$true; $layout.ColumnCount=1
-    $layout.Padding=[Windows.Forms.Padding]::new(20)
+    $layout.Padding=[Windows.Forms.Padding]::new(22,10,22,20)
     $null=$layout.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new([Windows.Forms.SizeType]::Percent,100))
-    $window.Controls.Add($layout)
+    $window.ContentPanel.Controls.Add($layout)
 
-    $protocol = [Windows.Forms.ComboBox]::new()
-    $protocol.DropDownStyle='DropDownList'
+    $heading=[Windows.Forms.Label]::new()
+    $heading.Text='Custom API connection'
+    $heading.Font=[Drawing.Font]::new($window.Font.FontFamily,16,[Drawing.FontStyle]::Bold)
+    $heading.ForeColor=[Drawing.ColorTranslator]::FromHtml('#214333')
+    $heading.AutoSize=$true; $heading.Dock='Fill'; $heading.Margin=[Windows.Forms.Padding]::new(0,0,0,10)
+    $layout.Controls.Add($heading)
+
+    $protocol = [RelayPicker]::new()
+    $protocol.AutoSize=$true
     $protocol.Items.AddRange(@('Chat Completions','Anthropic'))
-    $protocol.SelectedItem=if ($script:customAiProfile) {$script:customAiProfile.Protocol} else {'Chat Completions'}
+    $protocol.SelectedIndex=if ($script:customAiProfile -and $script:customAiProfile.Protocol -eq 'Anthropic') {1} else {0}
     $endpoint = [Windows.Forms.TextBox]::new()
     $endpoint.Text=[string]$script:customAiProfile.Endpoint
     $model = [Windows.Forms.TextBox]::new()
     $model.Text=[string]$script:customAiProfile.Model
-    $starter = [Windows.Forms.ComboBox]::new()
-    $starter.DropDownStyle='DropDownList'; $starter.DisplayMember='Label'
+    $starter = [RelayPicker]::new()
+    $starter.AutoSize=$true; $starter.DisplayMember='Label'
     $starter.Items.AddRange(@([pscustomobject]@{Label='Enter connection manually'}) + @(Get-AiReviewModels | Where-Object Provider -ne 'Zhipu'))
     $starter.SelectedIndex=0
     $starter.Add_SelectedIndexChanged({
@@ -249,13 +264,15 @@ function Show-CustomAiSettings($Owner) {
         if (!$example.Endpoint) {return}
         $endpoint.Text=$example.Endpoint
         $model.Text=$example.Model
-        $protocol.SelectedItem=if ($example.Protocol) {$example.Protocol} else {'Chat Completions'}
+        $protocol.SelectedIndex=if ($example.Protocol -eq 'Anthropic') {1} else {0}
     })
     $key = [Windows.Forms.TextBox]::new()
     $key.UseSystemPasswordChar=$true
     $key.MaxLength=512
     $remember = [Windows.Forms.CheckBox]::new()
     $remember.AutoSize=$true
+    $remember.ForeColor=[Drawing.ColorTranslator]::FromHtml('#345442')
+    $remember.Margin=[Windows.Forms.Padding]::new(0,2,0,10)
     $remember.Text='Remember key for this endpoint on this Windows account'
     if ($script:customAiProfile) {
         $remember.Checked=[IO.File]::Exists((Get-CustomAiKeyPath $script:dataRoot $script:customAiProfile))
@@ -270,13 +287,23 @@ function Show-CustomAiSettings($Owner) {
     foreach ($field in $fields.GetEnumerator()) {
         $label=[Windows.Forms.Label]::new()
         $label.AutoSize=$true; $label.Text=$field.Key
+        $label.ForeColor=[Drawing.ColorTranslator]::FromHtml('#345442')
+        $label.Margin=[Windows.Forms.Padding]::new(0,2,0,3)
         $layout.Controls.Add($label)
-        $field.Value.Dock='Fill'; $field.Value.AccessibleName=$field.Key
-        $layout.Controls.Add($field.Value)
+        $field.Value.AccessibleName=$field.Key
+        if ($field.Value -is [Windows.Forms.TextBox]) {
+            $layout.Controls.Add((New-DialogField $field.Value))
+        } else {
+            $field.Value.Dock='Fill'
+            $field.Value.Margin=[Windows.Forms.Padding]::new(0,2,0,10)
+            $layout.Controls.Add($field.Value)
+        }
     }
     $layout.Controls.Add($remember)
     $feedback=[Windows.Forms.Label]::new()
     $feedback.AutoSize=$true; $feedback.Dock='Fill'
+    $feedback.ForeColor=[Drawing.ColorTranslator]::FromHtml('#345442')
+    $feedback.Margin=[Windows.Forms.Padding]::new(0,0,0,10)
     $feedback.Text='When selected in a review, this endpoint receives the activities you share.'
     $layout.Controls.Add($feedback)
     $actions=[Windows.Forms.FlowLayoutPanel]::new()
@@ -327,19 +354,34 @@ function Show-CustomAiSettings($Owner) {
         $script:aiReviewEnabled=$true
         $window.Close()
     })
+    $fitCustom = {
+        $area = [Windows.Forms.Screen]::FromHandle($window.Handle).WorkingArea
+        $window.PerformLayout()
+        $height = $layout.GetPreferredSize([Drawing.Size]::new($window.ContentPanel.ClientSize.Width,0)).Height
+        $needed = $height + $window.CaptionHeight + $window.Padding.Vertical + 12
+        $maxH = $area.Height - 80
+        $window.ContentPanel.AutoScroll = ($needed -gt $maxH)
+        $window.ClientSize = [Drawing.Size]::new($window.ClientSize.Width,[Math]::Min($needed,$maxH))
+        $endpoint.SelectionLength = 0; $model.SelectionLength = 0
+        $window.ActiveControl = $save
+    }
+    $window.Add_Shown($fitCustom)
+    $feedback.Add_TextChanged($fitCustom)
     $window.ResumeLayout($true)
     try { $null=$window.ShowDialog($Owner) } finally { $key.Clear(); $window.Dispose() }
 }
 
 function Set-ReviewCanvas($Window,$Layout) {
-    $Window.BackColor = [Drawing.Color]::FromArgb(215,232,222)
+    $Window.BackColor = [Drawing.ColorTranslator]::FromHtml('#EAF2EC')
+    $Window.SageChrome = $true
     $hostPanel = [Windows.Forms.Panel]::new()
     $hostPanel.Dock = 'Fill'
+    $hostPanel.BackColor = $Window.BackColor
     $hostPanel.Tag = $Layout
     $Layout.Dock = 'None'
-    $Layout.BackColor = [Drawing.Color]::FromArgb(239,247,242)
+    $Layout.BackColor = $Window.BackColor
     $hostPanel.Controls.Add($Layout)
-    $Window.Controls.Add($hostPanel)
+    $Window.ContentPanel.Controls.Add($hostPanel)
     $hostPanel.Add_Resize({param($sender,$eventArgs)
         $dpi = [GuardDpi]::GetDpiForWindow($sender.Handle) / 96.0
         $width = [int][Math]::Min($sender.ClientSize.Width,880 * $dpi)
@@ -348,11 +390,37 @@ function Set-ReviewCanvas($Window,$Layout) {
     })
 }
 
+function Get-ReviewProviderKey($Profile) {
+    if (!$Profile) {return}
+    if ($Profile.Provider -eq 'Zhipu') {return $script:aiReviewKey}
+    if ($script:aiProviderKeys) {return $script:aiProviderKeys[$Profile.Provider]}
+}
+
+function Update-AiReviewSendState($View,[int]$SelectedCount=-1,[switch]$ShowGuidance) {
+    if ($View.Busy) {return}
+    if ($SelectedCount -lt 0) {$SelectedCount=$View.List.CheckedIndices.Count}
+    $blocked = if (!(Get-ReviewProviderKey $View.ModelPicker.SelectedItem)) {
+        'Local review is available. To send to AI, add a key in Settings > AI settings and reopen this review.'
+    } elseif ([string]::IsNullOrWhiteSpace($View.Summary.Text)) {
+        'Add a short note above about what you worked on to enable AI review.'
+    } elseif ($SelectedCount -lt 1 -or $SelectedCount -gt 40) {
+        'Select between 1 and 40 activities to enable AI review.'
+    }
+    $View.Send.Enabled = !$blocked
+    if ($ShowGuidance -or $blocked) {
+        $View.ResultLabel.Text = 'Before you send'
+        $View.ResultLabel.ForeColor = $View.Result.ForeColor
+        $View.Result.Text = if ($blocked) {$blocked} else {
+            'AI fills clear decisions and leaves ambiguous activity for you. You can change any answer. The provider receives checked activity metadata, notes and rules. Durations stay local. API charges may apply.'
+        }
+    }
+}
+
 function New-AiSessionReviewView([object[]]$Rows) {
-    $window = New-ReviewWindow 'FocusRelay - Review this session' 620
-    $window.AutoScroll = $false
+    $window = New-ReviewWindow 'FocusRelay - Review this session' 660
+    $window.ContentPanel.AutoScroll = $false
     $window.MaximizeBox = $true
-    $window.ClientSize = [Drawing.Size]::new(760,620)
+    $window.ClientSize = [Drawing.Size]::new(760,690)
     $layout = [Windows.Forms.TableLayoutPanel]::new()
     $layout.Dock = 'Fill'
     $layout.ColumnCount = 1
@@ -372,39 +440,51 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $intro.AutoSize = $true
     $intro.Dock = 'Fill'
     $layout.Controls.Add($intro,0,0)
-    $contextTabs = [RelayReviewTabs]::new()
-    $contextTabs.Dock = 'Fill'
-    $contextPage = [Windows.Forms.TabPage]::new('Session context')
-    $rulesPage = [Windows.Forms.TabPage]::new('AI rules')
+    $contextPage = [RelayReviewCard]::new()
+    $rulesPage = [RelayReviewCard]::new()
     foreach ($page in @($contextPage,$rulesPage)) {
-        $page.UseVisualStyleBackColor = $false
+        $page.ColumnCount = 1
         $page.BackColor = [Drawing.Color]::White
-        $page.Padding = [Windows.Forms.Padding]::new(10)
+        $page.Padding = [Windows.Forms.Padding]::new(9,7,9,7)
     }
-    $contextTabs.TabPages.Add($contextPage)
-    $contextTabs.TabPages.Add($rulesPage)
-    $summary = [Windows.Forms.TextBox]::new()
+    $contextPage.RowCount = 1
+    $null=$contextPage.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+    $rulesPage.RowCount = 2
+    $null=$rulesPage.RowStyles.Add([Windows.Forms.RowStyle]::new('AutoSize'))
+    $null=$rulesPage.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+    $rulesToolbar = [Windows.Forms.TableLayoutPanel]::new()
+    $rulesToolbar.Dock = 'Top'; $rulesToolbar.AutoSize = $true
+    $rulesToolbar.ColumnCount = 3; $rulesToolbar.RowCount = 1
+    $rulesToolbar.Margin = [Windows.Forms.Padding]::new(0,0,0,4)
+    $null=$rulesToolbar.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Percent',100))
+    $null=$rulesToolbar.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('AutoSize'))
+    $null=$rulesToolbar.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('AutoSize'))
+    $rulesPage.Controls.Add($rulesToolbar,0,0)
+    $contextTabs = [RelaySegmentedPages]::new([string[]]@('What I worked on','AI rules'),[Windows.Forms.Control[]]@($contextPage,$rulesPage))
+    $contextTabs.Dock = 'Fill'
+    $summary = [RelayReviewText]::new()
     $summary.AccessibleName = 'Session summary - include all topics and how you used music or other media'
     $summary.Multiline = $true
     $summary.BackColor = [Drawing.Color]::White
     $summary.BorderStyle = 'None'
-    $summary.ScrollBars = 'Vertical'
     $summary.Dock = 'Fill'
+    $summary.Margin = [Windows.Forms.Padding]::new(0)
     $summary.MaxLength = 400
-    $contextPage.Controls.Add($summary)
-    $instructions = [Windows.Forms.TextBox]::new()
+    $contextPage.Controls.Add($summary,0,0)
+    $instructions = [RelayReviewText]::new()
     $instructions.AccessibleName = 'AI review instructions'
     $instructions.Multiline = $true
     $instructions.BackColor = $summary.BackColor
     $instructions.BorderStyle = 'None'
-    $instructions.ScrollBars = 'Vertical'
     $instructions.Dock = 'Fill'
+    $instructions.Margin = [Windows.Forms.Padding]::new(0,2,0,0)
     $instructions.MaxLength = 2500
     $instructions.Text = if ([string]::IsNullOrWhiteSpace($script:aiReviewInstructions)) { Get-DefaultAiReviewInstructions } else { $script:aiReviewInstructions }
-    $rulesPage.Controls.Add($instructions)
-    $templates = [Windows.Forms.ComboBox]::new()
+    $rulesPage.Controls.Add($instructions,0,1)
+    $templates = [RelayPicker]::new()
     $templates.AccessibleName = 'AI rules scenario template'
-    $templates.Dock = 'Top'; $templates.DropDownStyle = 'DropDownList'; $templates.FlatStyle = 'Flat'
+    $templates.Dock = 'Fill'; $templates.AutoSize = $true
+    $templates.Margin = [Windows.Forms.Padding]::new(0,0,6,0)
     $templates.DisplayMember = 'Name'
     $templates.Items.AddRange(@([pscustomobject]@{Name='Choose a scenario template';Rules=''} ) + @(Get-AiReviewRuleTemplates))
     $templates.SelectedIndex = 0
@@ -412,7 +492,7 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $templates.Add_SelectedIndexChanged({param($sender,$eventArgs)
         if ($sender.SelectedItem.Rules) { $sender.Tag.Text = $sender.SelectedItem.Rules }
     })
-    $rulesPage.Controls.Add($templates)
+    $rulesToolbar.Controls.Add($templates,0,0)
     $layout.Controls.Add($contextTabs,0,1)
     $selectionLabel = [Windows.Forms.Label]::new()
     $selectionLabel.Text = 'Activities to share  ·  Up to 40'
@@ -431,7 +511,13 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $list.BackColor = $summary.BackColor
     $list.BorderStyle = 'None'
     $list.ForeColor = $intro.ForeColor
-    $layout.Controls.Add($list,0,3)
+    $listCard = [RelayReviewCard]::new()
+    $listCard.Dock = 'Fill'; $listCard.ColumnCount = 1; $listCard.RowCount = 1
+    $null = $listCard.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+    $listCard.BackColor = $summary.BackColor
+    $listCard.Padding = [Windows.Forms.Padding]::new(8,6,8,6)
+    $listCard.Controls.Add($list,0,0)
+    $layout.Controls.Add($listCard,0,3)
     $index = 0
     foreach ($row in $Rows) {
         $index++
@@ -447,30 +533,31 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $resultLabel.AutoSize = $true
     $resultLabel.Dock = 'Fill'
     $layout.Controls.Add($resultLabel,0,4)
-    $result = [Windows.Forms.TextBox]::new()
+    $result = [RelayReviewText]::new()
     $result.AccessibleName = 'Review result details'
     $result.Multiline = $true
     $result.ReadOnly = $true
     $result.BackColor = [Drawing.Color]::FromArgb(228,239,231)
     $result.ForeColor = $intro.ForeColor
     $result.BorderStyle = 'None'
-    $result.ScrollBars = 'Vertical'
     $result.Dock = 'Fill'
+    $result.Margin = [Windows.Forms.Padding]::new(0)
     $result.WordWrap = $true
-    $layout.Controls.Add($result,0,5)
-    $result.Text = if ($script:aiReviewKey -or ($script:customAiProfile -and $script:aiProviderKeys['Custom'])) {
-        'AI fills clear decisions and leaves ambiguous activity for you. You can change any answer. The provider receives checked activity metadata, notes and rules. Durations stay local. API charges may apply.'
-    } else {
-        'Local preview only. No API key set. To use the model, add a key in Settings > AI review and reopen this review.'
-    }
-    $modelPicker = [Windows.Forms.ComboBox]::new()
+    $resultCard = [RelayReviewCard]::new()
+    $resultCard.Dock = 'Fill'; $resultCard.ColumnCount = 1; $resultCard.RowCount = 1
+    $null=$resultCard.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+    $resultCard.BackColor = $result.BackColor
+    $resultCard.Padding = [Windows.Forms.Padding]::new(10,6,10,6)
+    $resultCard.Controls.Add($result,0,0)
+    $layout.Controls.Add($resultCard,0,5)
+    $modelPicker = [RelayPicker]::new()
     $modelPicker.AccessibleName = 'AI provider and model'
-    $modelPicker.DropDownStyle = 'DropDownList'
-    $modelPicker.FlatStyle = 'Flat'
-    $modelPicker.BackColor = [Drawing.Color]::White
+    $modelPicker.AutoSize = $true
     $modelPicker.Dock = 'Fill'
     $modelPicker.DisplayMember = 'Label'
-    if ($script:aiReviewKey) { $modelPicker.Items.AddRange(@(Get-AiReviewModels | Where-Object Provider -eq 'Zhipu')) }
+    foreach ($knownModel in @(Get-AiReviewModels)) {
+        if (Get-ReviewProviderKey $knownModel) { $null = $modelPicker.Items.Add($knownModel) }
+    }
     if ($script:customAiProfile) { $null=$modelPicker.Items.Add($script:customAiProfile) }
     if ($modelPicker.Items.Count) { $modelPicker.SelectedIndex = 0 }
     $layout.Controls.Add($modelPicker,0,6)
@@ -494,23 +581,61 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $prompt.Tone = 'Quiet'
     $confirm = [RelayButton]::new()
     $confirm.Text = 'Review manually'
-    $ruleActions = [Windows.Forms.FlowLayoutPanel]::new()
-    $ruleActions.Dock = 'Bottom'; $ruleActions.AutoSize = $true
-    $rulesPage.Controls.Add($ruleActions)
+    $prompt.Margin = [Windows.Forms.Padding]::new(0,0,6,0)
+    $resetRules.Margin = [Windows.Forms.Padding]::new(0)
     foreach ($button in @($send,$confirm,$close,$prompt,$resetRules)) {
         $button.AutoSize = $true
         $button.AutoSizeMode = 'GrowAndShrink'
-        $button.Padding = [Windows.Forms.Padding]::new(12,7,12,7)
-        if ($button -in @($prompt,$resetRules)) { $ruleActions.Controls.Add($button) }
-        else { $actions.Controls.Add($button) }
+        if ($button -in @($prompt,$resetRules)) {
+            $button.Padding = [Windows.Forms.Padding]::new(10,5,10,5)
+        } else {
+            $button.Padding = [Windows.Forms.Padding]::new(12,7,12,7)
+            $actions.Controls.Add($button)
+        }
     }
-    $send.Enabled = [bool]($script:aiReviewKey -or ($script:customAiProfile -and $script:aiProviderKeys['Custom']))
+    $rulesToolbar.Controls.Add($prompt,1,0)
+    $rulesToolbar.Controls.Add($resetRules,2,0)
     $prompt.Add_Click({param($sender,$eventArgs)
-        $dialog = New-ReviewWindow 'FocusRelay - System prompt' 400
-        $body = [Windows.Forms.TextBox]::new()
-        $body.Multiline = $true; $body.ReadOnly = $true; $body.ScrollBars = 'Vertical'; $body.Dock = 'Fill'
+        $dialog = New-ReviewWindow 'FocusRelay - System prompt' 430
+        $dialog.BackColor = [Drawing.ColorTranslator]::FromHtml('#EAF2EC')
+        $dialog.SageChrome = $true
+        $dialog.ContentPanel.AutoScroll = $false
+        $wrap = [Windows.Forms.TableLayoutPanel]::new()
+        $wrap.Dock = 'Fill'; $wrap.ColumnCount = 1; $wrap.RowCount = 3
+        $wrap.Padding = [Windows.Forms.Padding]::new(22,8,22,16)
+        $null = $wrap.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Percent',100))
+        $null = $wrap.RowStyles.Add([Windows.Forms.RowStyle]::new('AutoSize'))
+        $null = $wrap.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+        $null = $wrap.RowStyles.Add([Windows.Forms.RowStyle]::new('AutoSize'))
+        $hdr = [Windows.Forms.Label]::new()
+        $hdr.Text = 'Fixed system prompt (read-only)'
+        $hdr.Font = [Drawing.Font]::new($dialog.Font.FontFamily,15,[Drawing.FontStyle]::Bold)
+        $hdr.ForeColor = [Drawing.ColorTranslator]::FromHtml('#214333')
+        $hdr.AutoSize = $true; $hdr.Dock = 'Fill'; $hdr.Margin = [Windows.Forms.Padding]::new(0,0,0,10)
+        $wrap.Controls.Add($hdr,0,0)
+        $card = [RelayReviewCard]::new()
+        $card.Dock = 'Fill'; $card.ColumnCount = 1; $card.RowCount = 1
+        $null = $card.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+        $card.BackColor = [Drawing.Color]::White
+        $card.Padding = [Windows.Forms.Padding]::new(14,12,14,12)
+        $body = [RelayReviewText]::new()
+        $body.Multiline = $true; $body.ReadOnly = $true; $body.Dock = 'Fill'
+        $body.BackColor = [Drawing.Color]::White
+        $body.ForeColor = [Drawing.ColorTranslator]::FromHtml('#214333')
         $body.Text = Get-AiReviewSystemPrompt
-        $dialog.Controls.Add($body)
+        $card.Controls.Add($body,0,0)
+        $wrap.Controls.Add($card,0,1)
+        $bar = [Windows.Forms.FlowLayoutPanel]::new()
+        $bar.Dock = 'Fill'; $bar.AutoSize = $true; $bar.FlowDirection = 'RightToLeft'
+        $bar.Margin = [Windows.Forms.Padding]::new(0,10,0,0)
+        $ok = [RelayButton]::new(); $ok.Text = 'Close'; $ok.AutoSize = $true
+        $ok.Padding = [Windows.Forms.Padding]::new(14,7,14,7)
+        $ok.Add_Click({param($s,$e) $s.FindForm().Close()})
+        $bar.Controls.Add($ok)
+        $wrap.Controls.Add($bar,0,2)
+        $dialog.CancelButton = $ok
+        $dialog.ContentPanel.Controls.Add($wrap)
+        $dialog.Add_Shown({ $body.SelectionStart = 0; $body.SelectionLength = 0 })
         $dialog.ResumeLayout($true)
         try { $null = $dialog.ShowDialog($sender.FindForm()) } finally { $dialog.Dispose() }
     })
@@ -528,38 +653,49 @@ function New-AiSessionReviewView([object[]]$Rows) {
     $window.ResumeLayout($true)
     $sessionIds = @($Rows | ForEach-Object SessionId | Where-Object {$_} | Sort-Object -Unique)
     if ($sessionIds.Count -eq 1 -and $Rows[0].SessionContext) { $summary.Text=$Rows[0].SessionContext }
-    elseif ($sessionIds.Count -gt 1) { $summary.Text='Review these sessions using their saved context. Explain uncertain activities and suggest practical changes.' }
+    elseif ($sessionIds.Count -gt 1 -and !($Rows | Where-Object {[string]::IsNullOrWhiteSpace($_.SessionContext)} | Select-Object -First 1)) { $summary.Text='Use the notes saved with each session.' }
     if ($sessionIds.Count -eq 1 -and $Rows[0].SessionRules) {$instructions.Text=$Rows[0].SessionRules}
-    $view = [pscustomobject]@{Window=$window;Layout=$layout;Rows=$Rows;Summary=$summary;Instructions=$instructions;ContextTabs=$contextTabs;Templates=$templates;ResetRules=$resetRules;List=$list;Result=$result;ResultLabel=$resultLabel;Close=$close;Send=$send;Confirm=$confirm;ModelPicker=$modelPicker}
+    $view = [pscustomobject]@{Window=$window;Layout=$layout;Rows=$Rows;Summary=$summary;Instructions=$instructions;ContextTabs=$contextTabs;Templates=$templates;ResetRules=$resetRules;List=$list;Result=$result;ResultLabel=$resultLabel;Close=$close;Send=$send;Confirm=$confirm;ModelPicker=$modelPicker;Busy=$false}
     # Derive row heights from the rendered font at the current monitor DPI.
     # Only the list consumes spare height; the result and buttons stay visible.
     $window.Tag = $view
+    $refreshGuidance = {param($sender,$eventArgs) Update-AiReviewSendState $sender.FindForm().Tag -ShowGuidance}
+    $summary.Add_TextChanged($refreshGuidance)
+    $modelPicker.Add_SelectedIndexChanged($refreshGuidance)
+    $list.Add_ItemCheck({param($sender,$eventArgs)
+        $count = $sender.CheckedIndices.Count + [int]($eventArgs.NewValue -eq 'Checked') - [int]($eventArgs.CurrentValue -eq 'Checked')
+        Update-AiReviewSendState $sender.FindForm().Tag -SelectedCount $count -ShowGuidance
+    })
+    Update-AiReviewSendState $view -ShowGuidance
     $updateMetrics = {
         param($sender,$eventArgs)
         $view = $sender.Tag
         $graphics = $sender.CreateGraphics()
         try { $line = [Math]::Max($sender.Font.Height,[Math]::Ceiling($sender.Font.GetHeight($graphics))) } finally { $graphics.Dispose() }
-        $gap = [int][Math]::Ceiling($line*0.65)
-        $view.Layout.Padding = [Windows.Forms.Padding]::new($gap*2)
+        $gap = [int][Math]::Ceiling($line*0.43)
+        $view.Layout.Padding = [Windows.Forms.Padding]::new($gap*2,$gap,$gap*2,$gap)
         foreach ($control in $view.Layout.Controls) { $control.Margin = [Windows.Forms.Padding]::new(0,0,0,$gap) }
-        $view.Layout.RowStyles[1].Height = [int]($line*7+$gap)
-        $view.Layout.RowStyles[5].Height = [int]($line*6+$gap)
+        $view.Layout.RowStyles[1].Height = [int]($line*11.5+$gap)
+        $view.Layout.RowStyles[5].Height = [int]($line*6+$gap+$view.Result.Parent.Padding.Vertical)
         $sender.PerformLayout()
         if ($eventArgs -is [Windows.Forms.DpiChangedEventArgs] -or $eventArgs -is [EventArgs]) {
             $area = [Windows.Forms.Screen]::FromHandle($sender.Handle).WorkingArea
-            $fixedHeight = $view.Layout.Padding.Vertical + $view.Layout.RowStyles[1].Height + $view.Layout.RowStyles[5].Height + $view.List.Margin.Vertical
+            $listChrome = if ($view.List.Parent -ne $view.Layout) { $view.List.Parent.Margin.Vertical + $view.List.Parent.Padding.Vertical } else { $view.List.Margin.Vertical }
+            $fixedHeight = $view.Layout.Padding.Vertical + $view.Layout.RowStyles[1].Height + $view.Layout.RowStyles[5].Height + $listChrome
             foreach ($row in @(0,2,4,6,7)) {
                 $control = $view.Layout.GetControlFromPosition(0,$row)
                 $fixedHeight += $control.GetPreferredSize([Drawing.Size]::new($view.Layout.ClientSize.Width-$view.Layout.Padding.Horizontal,0)).Height + $control.Margin.Vertical
             }
-            $chrome = $sender.Height-$sender.ClientSize.Height
+            $chrome = $sender.CaptionHeight + $sender.Padding.Vertical
             $minWidth = [int][Math]::Min($line*36,$area.Width-48)
             $minHeight = [int][Math]::Min($fixedHeight+$line*4+$chrome,$area.Height-32)
             $sender.MinimumSize = [Drawing.Size]::new($minWidth,$minHeight)
-            if ($sender.Height -gt $area.Height-32) { $sender.Height = $area.Height-32 }
-            if ($sender.Width -gt $area.Width-32) { $sender.Width = $area.Width-32 }
-            $sender.Left = [Math]::Max($area.Left,[Math]::Min($sender.Left,$area.Right-$sender.Width))
-            $sender.Top = [Math]::Max($area.Top,[Math]::Min($sender.Top,$area.Bottom-$sender.Height))
+            if ($sender.WindowState -eq 'Normal') {
+                if ($sender.Height -gt $area.Height-32) { $sender.Height = $area.Height-32 }
+                if ($sender.Width -gt $area.Width-32) { $sender.Width = $area.Width-32 }
+                $sender.Left = [Math]::Max($area.Left,[Math]::Min($sender.Left,$area.Right-$sender.Width))
+                $sender.Top = [Math]::Max($area.Top,[Math]::Min($sender.Top,$area.Bottom-$sender.Height))
+            }
         }
     }
     $window.Add_Shown($updateMetrics)
@@ -681,9 +817,9 @@ function Set-AiReviewCardAnswer($Card,[string]$Answer) {
 
 function New-AiReviewConfirmation([object[]]$Rows,[object[]]$Suggestions,[string]$Insight,[hashtable]$Decisions) {
     $window = New-ReviewWindow 'FocusRelay - Confirm focus' 590
-    $window.ClientSize = [Drawing.Size]::new(760,590)
+    $window.ClientSize = [Drawing.Size]::new(760,620)
     $window.MaximizeBox = $true
-    $window.AutoScroll = $false
+    $window.ContentPanel.AutoScroll = $false
     $window.MinimumSize = [Drawing.Size]::new(460,350)
     $fitScreen = {param($sender,$eventArgs)
         if ($sender.WindowState -ne 'Normal') { return }
@@ -760,9 +896,9 @@ function New-AiReviewConfirmation([object[]]$Rows,[object[]]$Suggestions,[string
     $duration.ForeColor = $title.ForeColor
     $duration.Font = [Drawing.Font]::new($window.Font.FontFamily,28,[Drawing.FontStyle]::Bold)
     $report.Controls.Add($duration,0,0)
-    $summary = [Windows.Forms.TextBox]::new()
+    $summary = [RelayReviewText]::new()
     $summary.Dock = 'Fill'; $summary.Multiline = $true; $summary.ReadOnly = $true
-    $summary.ScrollBars = 'Vertical'; $summary.BorderStyle = 'None'
+    $summary.BorderStyle = 'None'
     $summary.BackColor = [Drawing.Color]::White; $summary.ForeColor = $heading.ForeColor
     $summary.AccessibleName = 'Confirmed focus summary'
     $report.Controls.Add($summary,0,1)
@@ -797,10 +933,12 @@ function New-AiReviewConfirmation([object[]]$Rows,[object[]]$Suggestions,[string
         $focus = [Math]::Round($totals.Focus,1)
         $other = [Math]::Round($totals.Other,1)
         $view.Duration.Text = '{0} min {1:0.#} s' -f [Math]::Floor($focus / 60),($focus % 60)
-        $view.Summary.Text = ('Marked No: {0} min {1:0.#} s' -f [Math]::Floor($other / 60),($other % 60)) +
+        $reportText = ('Marked No: {0} min {1:0.#} s' -f [Math]::Floor($other / 60),($other % 60)) +
             "`r`n`r`nBased on your answers and recorded foreground time. Time with no recorded activity is outside this summary."
-        if ($view.Insight) { $view.Summary.AppendText("`r`n`r`nAI notes from the original suggestions`r`n"+$view.Insight) }
-        $view.Summary.SelectionStart = 0; $view.Report.Show(); $view.Back.Show()
+        if ($view.Insight) { $reportText += "`r`n`r`nAI notes from the original suggestions`r`n"+$view.Insight }
+        $view.Summary.Text = $reportText
+        $view.Report.Show(); $view.Back.Show()
+        $view.Summary.SelectionStart = 0
     })
     $back.Add_Click({param($sender,$eventArgs)
         $view = $sender.FindForm().Tag
@@ -854,7 +992,7 @@ function Show-AiSessionReview($Owner, [object[]]$Rows) {
     $poll = [Windows.Forms.Timer]::new()
     $poll.Interval = 120
     $send.Add_Click({
-        if ($pending.Task) { return }
+        if ($pending.Task -or !$send.Enabled) { return }
         $pending.Rows = @($list.CheckedIndices | ForEach-Object { $Rows[$_] })
         if (!$pending.Rows.Count -or $pending.Rows.Count -gt 40 -or [string]::IsNullOrWhiteSpace($summary.Text)) {
             $resultLabel.Text = 'Review not sent'
@@ -862,10 +1000,10 @@ function Show-AiSessionReview($Owner, [object[]]$Rows) {
             return
         }
         $profile = $modelPicker.SelectedItem
-        $key = if ($profile.Provider -eq 'Zhipu') { $script:aiReviewKey } else { $script:aiProviderKeys[$profile.Provider] }
+        $key = Get-ReviewProviderKey $profile
         if (!$key) {
             $resultLabel.Text = 'API key needed'
-            $result.Text = 'Add a key for ' + $profile.Provider + ' in Settings > AI review.'
+            $result.Text = 'Add a key for ' + $profile.Provider + ' in Settings > AI settings.'
             return
         }
         $pending.Profile = $profile
@@ -876,6 +1014,7 @@ function Show-AiSessionReview($Owner, [object[]]$Rows) {
                 $pending.Request = New-AiReviewRequest ($summary.Text.Trim()) $pending.Rows ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($secret)) ($instructions.Text.Trim()) $profile.Model $customProfile
             } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($secret) }
             $pending.Task = $client.SendAsync($pending.Request, $pending.Cancel.Token)
+            $view.Busy = $true
             $send.Enabled = $false; $view.Confirm.Enabled = $false; $summary.ReadOnly = $true; $instructions.ReadOnly = $true; $resetRules.Enabled = $false; $view.Templates.Enabled = $false; $list.Enabled = $false
             $send.Text = 'Sending...'
             $modelPicker.Enabled = $false
@@ -919,7 +1058,9 @@ function Show-AiSessionReview($Owner, [object[]]$Rows) {
         } finally {
             if ($reply) { $reply.Dispose() }
             $pending.Request.Dispose(); $pending.Request = $null; $pending.Task = $null
-            $send.Enabled = $true; $view.Confirm.Enabled = $true; $send.Text = 'Send for review'; $modelPicker.Enabled = $true; $summary.ReadOnly = $false; $instructions.ReadOnly = $false; $resetRules.Enabled = $true; $view.Templates.Enabled = $true; $list.Enabled = $true
+            $view.Busy = $false
+            $view.Confirm.Enabled = $true; $send.Text = 'Send for review'; $modelPicker.Enabled = $true; $summary.ReadOnly = $false; $instructions.ReadOnly = $false; $resetRules.Enabled = $true; $view.Templates.Enabled = $true; $list.Enabled = $true
+            Update-AiReviewSendState $view
         }
         if ($showDecisions) { & $openConfirmation }
     })
@@ -934,7 +1075,7 @@ function Show-AiSessionReview($Owner, [object[]]$Rows) {
 
 function New-AiHistoryView([object[]]$Sessions) {
     $window = New-ReviewWindow 'FocusRelay - Recent sessions' 510
-    $window.AutoScroll = $false
+    $window.ContentPanel.AutoScroll = $false
     $window.MaximizeBox = $true
     $window.BackColor = [Drawing.ColorTranslator]::FromHtml('#F5F5EC')
     $layout = [Windows.Forms.TableLayoutPanel]::new()
@@ -945,7 +1086,7 @@ function New-AiHistoryView([object[]]$Sessions) {
         $style=[Windows.Forms.RowStyle]::new();$style.SizeType=$type;$null=$layout.RowStyles.Add($style)
     }
     $layout.RowStyles[1].Height=100
-    $window.Controls.Add($layout)
+    $window.ContentPanel.Controls.Add($layout)
     $header=[Windows.Forms.Label]::new();$header.AutoSize=$true;$header.Dock='Fill'
     $header.Text='Choose sessions to review'
     $header.Font=[Drawing.Font]::new($window.Font.FontFamily,16,[Drawing.FontStyle]::Bold)
@@ -1005,7 +1146,7 @@ function New-AiHistoryView([object[]]$Sessions) {
     $window.Add_Shown({param($sender,$eventArgs)
         $area=[Windows.Forms.Screen]::FromHandle($sender.Handle).WorkingArea
         $line=$sender.Font.Height
-        $sender.MinimumSize=[Drawing.Size]::new([int][Math]::Min($line*34,$area.Width-40),[int][Math]::Min($line*21,$area.Height-40))
+        $sender.MinimumSize=[Drawing.Size]::new([int][Math]::Min($line*34,$area.Width-40),[int][Math]::Min($line*21+$sender.CaptionHeight,$area.Height-40))
     })
     $window.ResumeLayout($true)
     return $view

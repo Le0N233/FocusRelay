@@ -33,6 +33,10 @@ try {
  if (!$ui.Lists.allowedYouTubeVideoIds.Items.Contains('abcdefghijk')) {$null=$add.GetType().GetMethod('OnClick',$flags).Invoke($add,@([EventArgs]::Empty))}
  Assert ($ui.Lists.allowedYouTubeVideoIds.Items.Contains('abcdefghijk')) 'Add button wires correct course list'
  $ui.Dialog.Show(); [Windows.Forms.Application]::DoEvents()
+ $timingPage=$ui.Tabs.TabPages[0]
+ foreach ($ctrl in $timingPage.Controls) {
+  Assert ($ctrl.Bottom -le $timingPage.ClientSize.Height) ('Timing control clipped at current DPI: '+$ctrl.Text)
+ }
  $bitmap=New-Object Drawing.Bitmap($ui.Dialog.Width,$ui.Dialog.Height)
  $ui.Dialog.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,$bitmap.Width,$bitmap.Height)))
  $bitmap.Save((Join-Path $PSScriptRoot 'rules-editor-preview.png')); $bitmap.Dispose()

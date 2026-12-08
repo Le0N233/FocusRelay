@@ -67,26 +67,72 @@ function Add-ReviewDistractionRule([string]$Path,$Rule) {
 }
 
 function New-RulesEditor($Config,[string]$ConfigPath) {
- $dialog=New-Object Windows.Forms.Form
- $dialog.Text='FocusRelay - Rules & reminders'; $dialog.ClientSize=New-Object Drawing.Size(780,590)
- $dialog.Font=New-Object Drawing.Font('Segoe UI',10); $dialog.StartPosition='CenterParent'
- $dialog.FormBorderStyle='FixedDialog'; $dialog.MaximizeBox=$false; $dialog.MinimizeBox=$false
- $tabs=New-Object Windows.Forms.TabControl; $tabs.Location=New-Object Drawing.Point(15,15); $tabs.Size=New-Object Drawing.Size(750,475)
- $dialog.Controls.Add($tabs)
+ $dialog=New-Object RelayWindow
+ $dialog.SuspendLayout()
+ $dialog.AutoScaleDimensions=New-Object Drawing.SizeF(96,96)
+ $dialog.AutoScaleMode='Dpi'
+ $dialog.Text='FocusRelay - Rules & reminders'
+ $dialog.ClientSize=New-Object Drawing.Size(820,625)
+ $dialog.BackColor=[Drawing.ColorTranslator]::FromHtml('#F5F5EC')
+ $dialog.Font=New-Object Drawing.Font('Segoe UI',9.5)
+ $dialog.StartPosition='CenterParent'
+ $dialog.ShowInTaskbar=$false
+ $dialog.AddCaptionStrip()
+ $dialog.ContentPanel.AutoScroll=$false
+
+ $root=New-Object Windows.Forms.TableLayoutPanel
+ $root.Dock='Fill'; $root.ColumnCount=1; $root.RowCount=4
+ $root.Padding=New-Object Windows.Forms.Padding(22,6,22,18)
+ $null=$root.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',100)))
+ $null=$root.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+ $null=$root.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
+ $null=$root.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+ $null=$root.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+ $dialog.ContentPanel.Controls.Add($root)
+
+ $heading=New-Object Windows.Forms.Label
+ $heading.Text='Focus rules & reminders'
+ $heading.UseMnemonic=$false
+ $heading.Font=New-Object Drawing.Font('Segoe UI',17,[Drawing.FontStyle]::Bold)
+ $heading.ForeColor=[Drawing.ColorTranslator]::FromHtml('#214333')
+ $heading.AutoSize=$true; $heading.Dock='Fill'
+ $heading.Margin=New-Object Windows.Forms.Padding(0,0,0,10)
+ $root.Controls.Add($heading,0,0)
+
  $numbers=@{}; $lists=@{}
- $timing=New-Object Windows.Forms.TabPage; $timing.Text='Reminder timing'; $tabs.TabPages.Add($timing)
+ $tabNames=New-Object System.Collections.Generic.List[string]
+ $tabPages=New-Object System.Collections.Generic.List[Windows.Forms.Control]
+
+ $timing=New-Object RelayReviewCard
+ $timing.BackColor=[Drawing.Color]::White
+ $timing.Padding=New-Object Windows.Forms.Padding(24,20,24,18)
+ $timing.ColumnCount=3; $timing.RowCount=5
+ $null=$timing.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',100)))
+ $null=$timing.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
+ $null=$timing.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
  $rows=@(@('idleSeconds','Keyboard / mouse idle threshold','seconds',120),@('distractionSeconds','Time on a distracting app / website','seconds',30),@('cooldownSeconds','Repeat distraction reminder cooldown','seconds',180))
- $y=30
+ $rIdx=0
  foreach ($row in $rows) {
-  $label=New-Object Windows.Forms.Label; $label.Text=$row[1]; $label.Location=New-Object Drawing.Point(20,$y); $label.Size=New-Object Drawing.Size(420,28); $timing.Controls.Add($label)
-  $input=New-Object Windows.Forms.NumericUpDown; $input.Minimum=1; $input.Maximum=86400; $input.Value=if ($Config.($row[0])) {$Config.($row[0])} else {$row[3]}
-  $input.Location=New-Object Drawing.Point(460,$y); $input.Size=New-Object Drawing.Size(110,28); $timing.Controls.Add($input); $numbers[$row[0]]=$input
-  $unit=New-Object Windows.Forms.Label; $unit.Text=$row[2]; $unit.Location=New-Object Drawing.Point(585,$y); $unit.AutoSize=$true; $timing.Controls.Add($unit)
-  $y+=65
+  $null=$timing.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+  $label=New-Object Windows.Forms.Label; $label.Text=$row[1]; $label.ForeColor=[Drawing.ColorTranslator]::FromHtml('#214333'); $label.AutoSize=$true; $label.Anchor='Left'; $label.Margin=New-Object Windows.Forms.Padding(0,10,12,12); $timing.Controls.Add($label,0,$rIdx)
+  $numBox=New-Object Windows.Forms.NumericUpDown; $numBox.Minimum=1; $numBox.Maximum=86400; $numBox.BorderStyle='FixedSingle'; $numBox.BackColor=[Drawing.ColorTranslator]::FromHtml('#FAFBF5'); $numBox.ForeColor=[Drawing.ColorTranslator]::FromHtml('#214333')
+  $numBox.Value=if ($Config.($row[0])) {$Config.($row[0])} else {$row[3]}
+  $numBox.Dock='Fill'
+  $numWrap=New-Object Windows.Forms.Panel; $numWrap.Size=New-Object Drawing.Size(110,28); $numWrap.Anchor='Left'; $numWrap.Margin=New-Object Windows.Forms.Padding(0,6,10,8)
+  $numWrap.Controls.Add($numBox)
+  $timing.Controls.Add($numWrap,1,$rIdx); $numbers[$row[0]]=$numBox
+  $unit=New-Object Windows.Forms.Label; $unit.Text=$row[2]; $unit.ForeColor=[Drawing.ColorTranslator]::FromHtml('#4E695A'); $unit.AutoSize=$true; $unit.Anchor='Left'; $unit.Margin=New-Object Windows.Forms.Padding(0,10,0,12); $timing.Controls.Add($unit,2,$rIdx)
+  $rIdx++
  }
+ $null=$timing.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+ $null=$timing.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
  $help=New-Object Windows.Forms.Label
- $help.Text="120 seconds = 2 minutes. Only the foreground app / tab is checked.`r`nThese rules send reminders, not block apps or websites.`r`nPhone idle follow-ups: every 60 seconds until activity returns.`r`nBreaks and paused sessions do not send reminders.`r`nStudy plan and phone connection are on the main window."
- $help.Location=New-Object Drawing.Point(20,245); $help.Size=New-Object Drawing.Size(680,160); $timing.Controls.Add($help)
+ $help.ForeColor=[Drawing.ColorTranslator]::FromHtml('#4E695A')
+ $help.AutoSize=$true; $help.Dock='Fill'; $help.Margin=New-Object Windows.Forms.Padding(0,16,0,0)
+ $help.Text="120 seconds = 2 minutes. Only the foreground app / tab is checked.`r`n`r`nThese rules send reminders, not block apps or websites.`r`nPhone idle follow-ups: every 60 seconds until activity returns.`r`nBreaks and paused sessions do not send reminders.`r`nStudy plan and phone connection are on the main window."
+ $timing.Controls.Add($help,0,3); $timing.SetColumnSpan($help,3)
+ $tabNames.Add('Reminder timing'); $tabPages.Add($timing)
+
  $definitions=@(
   @('blockedDomains','Distracting websites','Enter a domain or paste a URL. All its subdomains are included.','e.g. bilibili.com'),
   @('blockedApps','Distracting apps','Only foreground apps count; background music does not.','e.g. douyin.exe'),
@@ -96,14 +142,39 @@ function New-RulesEditor($Config,[string]$ConfigPath) {
  )
  foreach ($definition in $definitions) {
   $key=$definition[0]
-  $page=New-Object Windows.Forms.TabPage; $page.Text=$definition[1]; $tabs.TabPages.Add($page)
-  $hint=New-Object Windows.Forms.Label; $hint.Text=$definition[2]; $hint.Location=New-Object Drawing.Point(15,15); $hint.Size=New-Object Drawing.Size(690,48); $page.Controls.Add($hint)
-  $list=New-Object Windows.Forms.ListBox; $list.Location=New-Object Drawing.Point(15,65); $list.Size=New-Object Drawing.Size(695,230); $list.HorizontalScrollbar=$true
+  $page=New-Object RelayReviewCard
+  $page.BackColor=[Drawing.Color]::White
+  $page.Padding=New-Object Windows.Forms.Padding(20,16,20,16)
+  $page.ColumnCount=2; $page.RowCount=5
+  $null=$page.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',100)))
+  $null=$page.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
+  $null=$page.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+  $null=$page.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
+  $null=$page.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+  $null=$page.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+  $null=$page.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+
+  $hint=New-Object Windows.Forms.Label; $hint.Text=$definition[2]; $hint.ForeColor=[Drawing.ColorTranslator]::FromHtml('#4E695A'); $hint.AutoSize=$true; $hint.Dock='Fill'; $hint.Margin=New-Object Windows.Forms.Padding(0,0,0,8)
+  $page.Controls.Add($hint,0,0); $page.SetColumnSpan($hint,2)
+
+  $listFrame=New-Object Windows.Forms.Panel; $listFrame.Dock='Fill'; $listFrame.Padding=New-Object Windows.Forms.Padding(10,8,10,8); $listFrame.Margin=New-Object Windows.Forms.Padding(0,0,0,10); $listFrame.BackColor=[Drawing.ColorTranslator]::FromHtml('#F6F8F2')
+  $list=New-Object Windows.Forms.ListBox; $list.Dock='Fill'; $list.BorderStyle='None'; $list.BackColor=[Drawing.ColorTranslator]::FromHtml('#F6F8F2'); $list.ForeColor=[Drawing.ColorTranslator]::FromHtml('#214333'); $list.HorizontalScrollbar=$true
   foreach ($item in @($Config.$key)) {if ($item) {$null=$list.Items.Add([string]$item)}}
-  $page.Controls.Add($list); $lists[$key]=$list
-  $entry=New-Object Windows.Forms.TextBox; $entry.Location=New-Object Drawing.Point(15,305); $entry.Size=New-Object Drawing.Size(555,28); $page.Controls.Add($entry)
-  $add=New-Object RelayButton; $add.Text='Add'; $add.Location=New-Object Drawing.Point(580,303); $add.Size=New-Object Drawing.Size(130,32); $page.Controls.Add($add)
-  $feedback=New-Object Windows.Forms.Label; $feedback.Text=$definition[3]; $feedback.Location=New-Object Drawing.Point(15,345); $feedback.Size=New-Object Drawing.Size(690,38); $page.Controls.Add($feedback)
+  $listFrame.Controls.Add($list); $page.Controls.Add($listFrame,0,1); $page.SetColumnSpan($listFrame,2); $lists[$key]=$list
+
+  $entry=New-Object Windows.Forms.TextBox
+  $entryField=New-Object RelayField -ArgumentList @($entry)
+  $entryField.Dock='Fill'; $entryField.Height=34; $entryField.Margin=New-Object Windows.Forms.Padding(0,0,10,6); $entryField.BackColor=[Drawing.Color]::White
+  $syncEntryScale={ param($s,$e) $s.LayoutScale=[single]($s.DeviceDpi/96.0); $s.PerformLayout(); $s.Invalidate() }
+  $entryField.Add_HandleCreated($syncEntryScale); $entryField.Add_SizeChanged($syncEntryScale)
+  $page.Controls.Add($entryField,0,2)
+
+  $add=New-Object RelayButton; $add.Text='Add'; $add.Tone='Soft'; $add.AutoSize=$true; $add.Padding=New-Object Windows.Forms.Padding(22,6,22,6); $add.Margin=New-Object Windows.Forms.Padding(0,0,0,6)
+  $page.Controls.Add($add,1,2)
+
+  $feedback=New-Object Windows.Forms.Label; $feedback.Text=$definition[3]; $feedback.ForeColor=[Drawing.ColorTranslator]::FromHtml('#5A7364'); $feedback.AutoSize=$true; $feedback.Dock='Fill'; $feedback.Margin=New-Object Windows.Forms.Padding(2,0,0,8)
+  $page.Controls.Add($feedback,0,3); $page.SetColumnSpan($feedback,2)
+
   $add.Tag=@{Key=$key;Entry=$entry;List=$list;Feedback=$feedback}
   $add.Add_Click({
    $ctx=$this.Tag
@@ -115,17 +186,33 @@ function New-RulesEditor($Config,[string]$ConfigPath) {
     $null=$ctx.List.Items.Add($value); $ctx.Entry.Clear(); $ctx.Feedback.ForeColor=[Drawing.Color]::DarkGreen; $ctx.Feedback.Text='Added. Click Save rules to apply.'
    } catch {$ctx.Feedback.ForeColor=[Drawing.Color]::DarkRed; $ctx.Feedback.Text=$_.Exception.Message}
   })
-  $remove=New-Object RelayButton; $remove.Text='Remove selected'; $remove.Location=New-Object Drawing.Point(15,390); $remove.Size=New-Object Drawing.Size(170,32); $remove.Tag=$list; $page.Controls.Add($remove)
+
+  $rowTools=New-Object Windows.Forms.FlowLayoutPanel; $rowTools.Dock='Fill'; $rowTools.AutoSize=$true; $rowTools.Margin=New-Object Windows.Forms.Padding(0)
+  $remove=New-Object RelayButton; $remove.Text='Remove selected'; $remove.Tone='Quiet'; $remove.AutoSize=$true; $remove.Padding=New-Object Windows.Forms.Padding(14,6,14,6); $remove.Margin=New-Object Windows.Forms.Padding(0,0,10,0); $remove.Tag=$list; $rowTools.Controls.Add($remove)
   $remove.Add_Click({if ($this.Tag.SelectedIndex -ge 0) {$this.Tag.Items.RemoveAt($this.Tag.SelectedIndex)}})
   if ($key -eq 'blockedApps') {
-   $browse=New-Object RelayButton; $browse.Text='Choose app .exe...'; $browse.Location=New-Object Drawing.Point(205,390); $browse.Size=New-Object Drawing.Size(180,32); $browse.Tag=$entry; $page.Controls.Add($browse)
+   $browse=New-Object RelayButton; $browse.Text='Choose app .exe...'; $browse.Tone='Quiet'; $browse.AutoSize=$true; $browse.Padding=New-Object Windows.Forms.Padding(14,6,14,6); $browse.Margin=New-Object Windows.Forms.Padding(0); $browse.Tag=$entry; $rowTools.Controls.Add($browse)
    $browse.Add_Click({$picker=New-Object Windows.Forms.OpenFileDialog; $picker.Filter='Applications (*.exe)|*.exe'; try {if ($picker.ShowDialog() -eq 'OK') {$this.Tag.Text=[IO.Path]::GetFileName($picker.FileName)}} finally {$picker.Dispose()}})
   }
+  $page.Controls.Add($rowTools,0,4); $page.SetColumnSpan($rowTools,2)
+  $tabNames.Add($definition[1]); $tabPages.Add($page)
  }
+ $tabs=New-Object RelaySegmentedPages -ArgumentList @([string[]]$tabNames.ToArray(), [Windows.Forms.Control[]]$tabPages.ToArray(), $true)
+ $tabs.Dock='Fill'
+ $root.Controls.Add($tabs,0,1)
+
  $status=New-Object Windows.Forms.Label; $status.Text='Course / URL / title allow-rules take priority. Save applies to the next checks.'
- $status.Location=New-Object Drawing.Point(15,500); $status.Size=New-Object Drawing.Size(750,34); $dialog.Controls.Add($status)
- $save=New-Object RelayButton; $save.Text='Save rules'; $save.Tone='Primary'; $save.Location=New-Object Drawing.Point(480,545); $save.Size=New-Object Drawing.Size(135,32); $dialog.Controls.Add($save)
- $cancel=New-Object RelayButton; $cancel.Text='Cancel'; $cancel.Location=New-Object Drawing.Point(630,545); $cancel.Size=New-Object Drawing.Size(135,32); $cancel.DialogResult='Cancel'; $dialog.Controls.Add($cancel); $dialog.CancelButton=$cancel
+ $status.ForeColor=[Drawing.ColorTranslator]::FromHtml('#4E695A')
+ $status.AutoSize=$true; $status.Dock='Fill'; $status.Margin=New-Object Windows.Forms.Padding(2,10,2,8)
+ $root.Controls.Add($status,0,2)
+
+ $actions=New-Object Windows.Forms.FlowLayoutPanel
+ $actions.Dock='Fill'; $actions.AutoSize=$true; $actions.FlowDirection='RightToLeft'; $actions.Margin=New-Object Windows.Forms.Padding(0)
+ $cancel=New-Object RelayButton; $cancel.Text='Cancel'; $cancel.AutoSize=$true; $cancel.Padding=New-Object Windows.Forms.Padding(16,7,16,7); $cancel.DialogResult='Cancel'
+ $save=New-Object RelayButton; $save.Text='Save rules'; $save.Tone='Primary'; $save.AutoSize=$true; $save.Padding=New-Object Windows.Forms.Padding(16,7,16,7); $save.Margin=New-Object Windows.Forms.Padding(0,0,10,0)
+ $actions.Controls.Add($cancel); $actions.Controls.Add($save)
+ $root.Controls.Add($actions,0,3)
+ $dialog.CancelButton=$cancel
  $save.Tag=@{Path=$ConfigPath;Numbers=$numbers;Lists=$lists;Dialog=$dialog;Status=$status}
  $save.Add_Click({
   $ctx=$this.Tag
@@ -138,6 +225,7 @@ function New-RulesEditor($Config,[string]$ConfigPath) {
    $ctx.Dialog.Tag=$saved; $ctx.Dialog.DialogResult='OK'; $ctx.Dialog.Close()
   } catch {$ctx.Status.ForeColor=[Drawing.Color]::DarkRed; $ctx.Status.Text='Not saved: '+$_.Exception.Message}
  })
+ $dialog.ResumeLayout($true)
  return @{Dialog=$dialog;Tabs=$tabs;Numbers=$numbers;Lists=$lists;Save=$save}
 }
 
