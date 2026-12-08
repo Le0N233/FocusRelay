@@ -1,5 +1,6 @@
-/artifacts/
-/data/
+**/artifacts/
+**/data/
+*.dpapi
 **/.test-data/
 **/logs/
 **/config.json

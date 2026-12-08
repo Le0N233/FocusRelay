@@ -16,7 +16,7 @@ $form.Font=New-Object Drawing.Font('Segoe UI',9)
 $form.AutoScroll=$true
 # Move low-frequency tools into a separate settings window.
 $script:deskSettings=New-Object Windows.Forms.Form
-$script:deskSettings.Text='FocusRelay · Reminders & settings'
+$script:deskSettings.Text='FocusRelay · Settings'
 $script:deskSettings.ClientSize=New-Object Drawing.Size(650,550)
 $script:deskSettings.BackColor=$form.BackColor
 $script:deskSettings.Font=$form.Font; $script:deskSettings.StartPosition='CenterParent'
@@ -32,18 +32,75 @@ foreach($c in $all) {
 foreach($c in @($form.Controls)+@($script:deskSettings.Controls)) {
  $c.ForeColor=Desk-Color '#345442'
  if($c -is [Windows.Forms.Button]) {
-  $c.FlatStyle='Flat'; $c.FlatAppearance.BorderSize=0; $c.BackColor=Desk-Color '#E0E8D7'
-  $c.FlatAppearance.MouseOverBackColor=Desk-Color '#CDDCC2';$c.Cursor=[Windows.Forms.Cursors]::Hand
+  $c.Tone='Soft'
  } elseif($c -is [Windows.Forms.TextBox]) {$c.BackColor=Desk-Color '#FAFBF5';$c.BorderStyle='FixedSingle'}
 }
-$sy=240; $sx=24
-foreach($c in @($script:deskSettings.Controls | Where-Object {$_ -is [Windows.Forms.Button]})) {
- Desk-Place $c $sx $sy 190 38; $sx+=204
- if($sx -gt 450){$sx=24;$sy+=50}
+function Add-SettingsHeading($text,$x,$y,$width) {
+ $heading=[Windows.Forms.Label]::new()
+ $heading.Text=$text
+ $heading.ForeColor=Desk-Color '#214333'
+ $heading.Font=[Drawing.Font]::new($form.Font.FontFamily,12,[Drawing.FontStyle]::Bold)
+ Desk-Place $heading $x $y $width 25
+ $script:deskSettings.Controls.Add($heading)
 }
-Desk-Place $phoneCheck 24 34 290 30
-Desk-Place $phoneTopic 24 83 595 28
-Desk-Place $phoneStatus 24 132 595 72
+Add-SettingsHeading 'Session review' 24 18 300
+Add-SettingsHeading 'Focus rules' 24 121 285
+Add-SettingsHeading 'Activity tracking' 334 121 285
+Add-SettingsHeading 'Reminders' 24 276 300
+$settingsPositions = @{
+ 'Edit rules'=@(24,155,285)
+ 'Activity dashboard'=@(334,155,285)
+ 'Chrome extension'=@(334,199,136)
+ 'Diagnostic log'=@(481,199,138)
+ 'Test alert'=@(24,311,182)
+ 'Get ntfy app'=@(218,479,182)
+ 'Test phone'=@(412,479,207)
+ 'Save phone settings'=@(24,479,182)
+}
+foreach($button in @($script:deskSettings.Controls | Where-Object {$_ -is [Windows.Forms.Button]})) {
+ $position=$settingsPositions[$button.Text]
+ Desk-Place $button $position[0] $position[1] $position[2] 36
+ $button.Tone='Neutral'
+}
+Desk-Place $phoneCheck 24 358 290 28
+Desk-Place $phoneTopic 24 393 595 27
+Desk-Place $phoneStatus 24 431 595 40
+$aiSettings=New-Object RelayButton
+$aiSettings.Tone='Soft'
+$aiSettings.Text=if($script:aiReviewEnabled){'AI review: On'}else{'AI review: Off'}
+Desk-Place $aiSettings 428 53 191 38
+$script:deskSettings.Controls.Add($aiSettings)
+$aiSettings.Add_Click({
+ Show-AiReviewSettings $script:deskSettings
+ $aiSettings.Text=if($script:aiReviewEnabled){'AI review: On'}else{'AI review: Off'}
+})
+$lastReview=New-Object RelayButton
+$lastReview.Tone='Quiet'
+$lastReview.Text='Review last session'
+Desk-Place $lastReview 226 53 190 38
+$script:deskSettings.Controls.Add($lastReview)
+$lastReview.Add_Click({
+ if ($script:running) {
+  $null=[Windows.Forms.MessageBox]::Show($script:deskSettings,'Stop the current session before reviewing.','Session review')
+  return
+ }
+ Open-LastAiReview $script:deskSettings
+})
+$historyReview=New-Object RelayButton
+$historyReview.Tone='Primary'
+$historyReview.Text='Review history'
+Desk-Place $historyReview 24 53 190 38
+$script:deskSettings.Controls.Add($historyReview)
+$openHistory = {
+ param($sender,$eventArgs)
+ $owner=$sender.FindForm()
+ if ($script:running) {
+  $null=[Windows.Forms.MessageBox]::Show($owner,'Stop the current session before reviewing history.','Session history')
+  return
+ }
+ Show-AiReviewHistory $owner
+}
+$historyReview.Add_Click($openHistory)
 
 $card=New-Object Windows.Forms.Panel; $card.BackColor=Desk-Color '#FFFFFF';Desk-Place $card 24 105 284 492;$form.Controls.Add($card);$card.SendToBack()
 $scene=New-Object DeskScene;Desk-Place $scene 332 105 724 397;$form.Controls.Add($scene);$scene.SendToBack()
@@ -51,17 +108,26 @@ $base=New-Object Windows.Forms.Panel;$base.BackColor=Desk-Color '#E6EEDC';Desk-P
 $footer=New-Object Windows.Forms.Panel;$footer.BackColor=Desk-Color '#EAEDE1';Desk-Place $footer 24 618 1032 148;$form.Controls.Add($footer);$footer.SendToBack()
 $null=Desk-Label 'FocusRelay' 28 22 260 36 22 $true
 $null=Desk-Label 'Your time, made visible. One quiet page at a time.' 30 65 630 25 10
-$setting=New-Object Windows.Forms.Button;$setting.Text='Settings  ···';$setting.FlatStyle='Flat';$setting.FlatAppearance.BorderSize=0;$setting.BackColor=Desk-Color '#E0E8D7';Desk-Place $setting 900 34 156 38;$form.Controls.Add($setting)
+$setting=New-Object RelayButton;$setting.Text='Settings  ···';$setting.Tone='Soft';Desk-Place $setting 900 34 156 38;$form.Controls.Add($setting)
 $setting.Add_Click({$null=$script:deskSettings.ShowDialog($form)})
+$homeHistory=[RelayButton]::new()
+$homeHistory.Text='Session history'
+$homeHistory.Tone='Neutral'
+Desk-Place $homeHistory 730 34 156 38
+$form.Controls.Add($homeHistory)
+$homeHistory.Add_Click($openHistory)
 $null=Desk-Label 'One step at a time.' 44 126 245 30 15 $true
 $null=Desk-Label 'Start small. Stay with this moment.' 44 164 245 25 9
 $fields=@(@($total,'Study goal · hours',211),@($session,'Focus session · minutes',279),@($recess,'Each break · minutes',347),@($breaks,'Number of breaks · linked',415))
 foreach($f in $fields){$null=Desk-Label $f[1] 44 $f[2] 240 24 9;Desk-Place $f[0] 44 ($f[2]+26) 244 29;$f[0].Font=New-Object Drawing.Font('Segoe UI',12)}
 Desk-Place $preview 44 491 240 86;$preview.Font=New-Object Drawing.Font('Segoe UI',9)
-Desk-Place $start 394 533 188 42;$start.Text='Start focus  →';$start.BackColor=Desk-Color '#365E43';$start.ForeColor=[Drawing.Color]::White
+Desk-Place $start 394 533 188 42;$start.Text='Start focus  →';$start.Tone='Primary'
 Desk-Place $pause 594 533 100 42
 foreach($c in @($form.Controls)) {if($c -is [Windows.Forms.Button] -and $c.Text -eq 'Stop'){Desk-Place $c 706 533 100 42}}
-Desk-Place $beginBreak 818 533 188 42;$beginBreak.Text='Start break';$beginBreak.BackColor=Desk-Color '#CFDDBF'
+Desk-Place $beginBreak 818 533 188 42;$beginBreak.Text='Start break';$beginBreak.Tone='Soft'
+foreach ($button in @($form.Controls | Where-Object {$_ -is [RelayButton] -and $_.Top -eq 533})) {
+ $button.SurfaceColor=$base.BackColor
+}
 Desk-Place $status 354 503 682 26;$status.BackColor=Desk-Color '#E6EEDC';$status.Font=New-Object Drawing.Font('Segoe UI',9)
 $status.Text='Ready. A small beginning is enough.'
 $null=Desk-Label 'THE QUIET DESK  /  FOCUSRELAY' 354 110 450 22 9

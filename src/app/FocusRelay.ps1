@@ -1,4 +1,4 @@
-﻿param([switch]$SmokeTest, [switch]$NotificationTest, [switch]$PhoneTest, [switch]$DeskPreview)
+param([switch]$SmokeTest, [switch]$NotificationTest, [switch]$PhoneTest, [switch]$DeskPreview)
 $ErrorActionPreference='Stop'
 $script:dataRoot=Join-Path (Split-Path $PSScriptRoot -Parent) 'data'
 $null=[IO.Directory]::CreateDirectory($script:dataRoot)
@@ -8,6 +8,7 @@ $null=[IO.Directory]::CreateDirectory($script:dataRoot)
 . "$PSScriptRoot\modules\accounting.ps1"
 . "$PSScriptRoot\modules\rules-editor.ps1"
 . "$PSScriptRoot\modules\daily.ps1"
+. "$PSScriptRoot\modules\ai-review.ps1"
 Add-Type -AssemblyName System.Net.Http
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -53,6 +54,41 @@ $script:daily=if ($SmokeTest) {@{Path=(Join-Path $script:dataRoot 'logs\daily-sm
 $script:phoneJobs=New-Object Collections.ArrayList
 $script:httpClient=[Net.Http.HttpClient]::new()
 $script:httpClient.Timeout=[TimeSpan]::FromSeconds(10)
+$script:aiReviewEnabled=$false
+$script:aiReviewKey=$null
+$script:aiProviderKeys=@{}
+$script:customAiProfile=$null
+$script:customAiProfilePath=Join-Path $script:dataRoot 'ai-review-custom.json'
+$script:aiReviewKeyPath=Join-Path $script:dataRoot 'ai-review-key.dpapi'
+$script:aiReviewKeyLoadFailed=$false
+if (!$SmokeTest -and !$DeskPreview -and !$NotificationTest -and !$PhoneTest) {
+ try {
+  $script:aiReviewKey=Read-RememberedAiKey $script:aiReviewKeyPath
+  $script:aiReviewEnabled=[bool]$script:aiReviewKey
+ } catch {$script:aiReviewKeyLoadFailed=$true}
+ foreach ($provider in @('OpenAI','Claude','DeepSeek')) {
+  try {
+   $key=Read-RememberedAiKey (Join-Path $script:dataRoot ('ai-review-key-'+$provider.ToLowerInvariant()+'.dpapi'))
+   if ($key) { $script:aiProviderKeys[$provider]=$key; $script:aiReviewEnabled=$true }
+  } catch {}
+ }
+ if ([IO.File]::Exists($script:customAiProfilePath)) {
+  try {
+   $savedProfile=Get-Content -LiteralPath $script:customAiProfilePath -Raw -Encoding UTF8 | ConvertFrom-Json
+   $script:customAiProfile=New-CustomAiProfile $savedProfile.Endpoint $savedProfile.Model $savedProfile.Protocol
+   $key=Read-RememberedAiKey (Get-CustomAiKeyPath $script:dataRoot $script:customAiProfile)
+   if ($key) { $script:aiProviderKeys['Custom']=$key; $script:aiReviewEnabled=$true }
+  } catch {}
+ }
+}
+$script:aiReview=New-AiReview
+$script:aiReviewInstructions=Get-DefaultAiReviewInstructions
+$script:aiReviewHistoryPath=Join-Path $script:dataRoot $(if($SmokeTest){'review-history-smoke.json'}else{'review-history.json'})
+function Save-CurrentAiReview {
+ if (!$script:aiReviewEnabled -or !$script:aiReview.Pages.Count -or $SmokeTest) {return}
+ try {Save-AiReviewHistory $script:aiReviewHistoryPath $script:aiReview}
+ catch {$notice.Text='Could not save local review history. Check that the app data folder is writable.'}
+}
 function Write-GuardLog($Type,$Details) {
  try {
   $null=[IO.Directory]::CreateDirectory((Split-Path $script:logPath))
@@ -72,7 +108,7 @@ function Add-Label($Text,$X,$Y,$Width,$Height) {
  $form.Controls.Add($label); return $label
 }
 function Add-Button($Text,$X,$Y,$Width,$Handler) {
- $button=New-Object Windows.Forms.Button; $button.Text=$Text
+ $button=New-Object RelayButton; $button.Text=$Text
  $button.Location=New-Object Drawing.Point($X,$Y); $button.Size=New-Object Drawing.Size($Width,34)
  $button.Add_Click($Handler); $form.Controls.Add($button); return $button
 }
@@ -238,7 +274,7 @@ $tray=New-Object Windows.Forms.NotifyIcon
 $tray.Icon=[Drawing.SystemIcons]::Information; $tray.Text='FocusRelay'; $tray.Visible=$true
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $show=$menu.Items.Add('Show FocusRelay'); $show.Add_Click({$form.Show(); $form.WindowState='Normal'; $form.Activate()})
-$stop=$menu.Items.Add('Stop plan'); $stop.Add_Click({Stop-Session})
+$stop=$menu.Items.Add('Stop plan'); $stop.Add_Click({Stop-Session -OfferReview})
 $exit=$menu.Items.Add('Exit FocusRelay'); $exit.Add_Click({$form.Close()})
 $tray.ContextMenuStrip=$menu
 $tray.Add_DoubleClick({$form.Show(); $form.WindowState='Normal'; $form.Activate()})
@@ -262,7 +298,17 @@ function Notify-Study($Message,$Kind='distraction') {
  } catch {Write-GuardLog 'notification-error' @{kind=$Kind;error=$_.Exception.Message}}
 }
 function Set-PlanInputs($Enabled) { foreach ($control in @($total,$recess,$breaks,$session)) {$control.Enabled=$Enabled} }
-function Stop-Session {
+function Open-LastAiReview($Owner=$form) {
+ if ($script:running) {return}
+ try {
+  $history=@(Read-AiReviewHistory $script:aiReviewHistoryPath)
+  $rows=if($history.Count){@(Get-AiHistoryRows @($history[0]))}else{@(Get-AiReviewRows $script:aiReview)}
+  if ($rows.Count) {Show-AiSessionReview $Owner $rows}
+  else {$null=[Windows.Forms.MessageBox]::Show($Owner,'No session activities were recorded. Enable AI review before a session; app tracking works locally without an API key.','Session review')}
+ } catch {$null=[Windows.Forms.MessageBox]::Show($Owner,'Could not read local review history. The file was left unchanged.','Local history')}
+}
+function Stop-Session([switch]$OfferReview) {
+ $wasRunning=$script:running
  if ($script:running) {
   $script:extraClock.Stop(); Close-ExtraAccounting
   Close-StudyAccounting $script:studyStats $script:plan (Get-SessionElapsed)
@@ -274,6 +320,8 @@ function Stop-Session {
  $script:state=New-GuardState; $pause.Text='Pause'; Set-PlanInputs $true
  $script:phoneState=New-PhoneState
  $status.Text='Stopped. ActivityWatch continues until you quit its own tray icon.'
+ if ($wasRunning) {Save-CurrentAiReview}
+ if ($wasRunning -and $OfferReview -and $script:aiReviewEnabled -and $script:aiReview.Pages.Count) {Open-LastAiReview}
 }
 function Ensure-ActivityWatch {
  try {$null=Invoke-RestMethod 'http://127.0.0.1:5600/api/0/info' -TimeoutSec 1; return} catch {}
@@ -295,6 +343,7 @@ $start=Add-Button 'Start' 20 460 95 {
   if (!$SmokeTest) {$script:config | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $script:dataRoot 'config.json')}
   Ensure-ActivityWatch
   $script:sessionId=[Guid]::NewGuid().ToString()
+  $script:aiReview=New-AiReview
   $script:state=New-GuardState; $script:phase=Get-PlanPhase $script:plan 0
   $script:phoneState=New-PhoneState
   $script:studyStats=New-StudyStats; $script:extraStats=New-StudyStats; $script:extraClock.Reset(); $script:extraCompleted=0.0
@@ -309,6 +358,7 @@ $start=Add-Button 'Start' 20 460 95 {
 $pause=Add-Button 'Pause' 125 460 95 {
  if (!$script:running) {return}
  $script:paused=!$script:paused; $script:state=New-GuardState
+ $script:aiReview.Previous=''
  $script:phoneState=New-PhoneState
  if ($script:paused) {$script:clock.Stop(); $script:extraClock.Stop(); $beginBreak.Enabled=$false; $pause.Text='Resume'; $status.Text='Paused: clock and reminders are paused.'}
  else {
@@ -323,7 +373,7 @@ $pause=Add-Button 'Pause' 125 460 95 {
   if (!$SmokeTest) {Save-DailyFocus $script:daily}
  }
 }
-$null=Add-Button 'Stop' 230 460 95 {Stop-Session}
+$null=Add-Button 'Stop' 230 460 95 {Stop-Session -OfferReview}
 $null=Add-Button 'Test alert' 335 460 120 {Notify-Study 'Notification + sound test. Do Not Disturb can hide banners.' 'test'}
 $null=Add-Button 'Edit rules' 465 460 230 {
  if ($script:running -and !$script:paused) {
@@ -342,6 +392,7 @@ $null=Add-Button 'Diagnostic log' 420 505 190 {if (Test-Path $script:logPath) {S
 $beginBreak=Add-Button 'Start break' 500 405 195 {
  if (!$script:running -or !$script:waitingBreak -or $script:paused) {return}
  $script:extraClock.Stop(); Close-ExtraAccounting
+ $script:aiReview.Previous=''
  $extraFocus=[math]::Max(0,$script:extraStats.FocusSeconds-$script:extraFocusBefore)
  $script:extraCompleted+=Get-ExtraElapsed
  $script:waitingBreak=$false; $beginBreak.Enabled=$false
@@ -394,8 +445,11 @@ $timer.Add_Tick({
     Save-StudySummary 'completed'
     $script:running=$false; $script:clock.Stop(); Set-PlanInputs $true; $pause.Text='Pause'
     $status.Text='Study plan complete. Well done!'
+    Save-CurrentAiReview
     $totals=Get-CombinedTotals
-    Notify-Study "Plan complete! Estimated focus: $([math]::Round($totals.focusSeconds/60,1))m; distracted: $([math]::Round($totals.distractedSeconds/60,1))m; unmeasured: $([math]::Round($totals.unmeasuredSeconds/60,1))m." 'complete'; return
+    Notify-Study "Plan complete! Estimated focus: $([math]::Round($totals.focusSeconds/60,1))m; distracted: $([math]::Round($totals.distractedSeconds/60,1))m; unmeasured: $([math]::Round($totals.unmeasuredSeconds/60,1))m." 'complete'
+    if ($script:aiReviewEnabled -and $script:aiReview.Pages.Count) {Open-LastAiReview}
+    return
    }
    if ($phase.Kind -eq 'break') {Notify-Study "Session $($phase.Index+1) complete. Click Start break when ready; your break countdown has not started." 'break'}
    else {
@@ -406,6 +460,7 @@ $timer.Add_Tick({
   }
   $remaining=[TimeSpan]::FromSeconds([math]::Ceiling($phase.Remaining))
   if ($phase.Kind -eq 'break' -and !$script:waitingBreak) {
+   $script:aiReview.Previous=''
    $status.Text=('Break {0}/{1}: {2:mm\:ss} left. Reminders paused during recess.' -f ($phase.Index+1),$script:plan.Breaks,$remaining)
    $health.Text='Next focus session starts automatically when this break ends.'; return
   }
@@ -415,7 +470,7 @@ $timer.Add_Tick({
   $script:lastTick=$elapsed
   $idle=if ($SmokeTest -and $null -ne $script:testIdle) {$script:testIdle} else {[FocusRelayIdle]::Seconds()}
   $distraction=''; $app=''; $websiteReady=$false; $now=[DateTimeOffset]::UtcNow
-  $monitorKnown=$false
+  $monitorKnown=$false; $reviewActivity=$null
   try {
    if (($elapsed-$script:lastDiscovery) -gt 15) {
     $info=Invoke-RestMethod 'http://127.0.0.1:5600/api/0/info' -TimeoutSec 1
@@ -444,16 +499,27 @@ $timer.Add_Tick({
       }
      }
      if ($web) {$url=[string]$web.data.url}
+     if ($script:aiReviewEnabled -and $web -and $web.data.incognito -is [bool] -and !$web.data.incognito -and $idle -lt $script:config.idleSeconds) {
+      $reviewActivity=Get-AiReviewActivity $app ([string]$web.data.title) $url $web.data.incognito
+     }
      if ($url) {$websiteReady=$true; $health.Text='Website detection active: '+([Uri]$url).Host; $health.ForeColor=[Drawing.Color]::DarkGreen}
      else {$health.Text='Website reminders INACTIVE: URL unavailable. Check the Chrome extension.'}
-    } else {$health.Text="App monitoring active: $app. Idle threshold: $($script:config.idleSeconds)s."; $health.ForeColor=[Drawing.Color]::DarkGreen}
+    } else {
+     $health.Text="App monitoring active: $app. Idle threshold: $($script:config.idleSeconds)s."; $health.ForeColor=[Drawing.Color]::DarkGreen
+     if ($script:aiReviewEnabled -and $idle -lt $script:config.idleSeconds) {$reviewActivity=Get-AiReviewActivity $app $title}
+    }
     $distraction=Get-Distraction $app $url $title $script:config
     $monitorKnown=($app -notmatch '^(chrome|msedge|firefox|brave|opera|vivaldi)\.exe$') -or $websiteReady
    }
   } catch {
+   $reviewActivity=$null
    $health.Text='ActivityWatch unavailable. Idle reminders still active.'; $health.ForeColor=[Drawing.Color]::DarkRed
    $script:lastDiscovery=-100
    if ($elapsed-$script:lastErrorLog -gt 30) {Write-GuardLog 'monitor-error' @{error=$_.Exception.Message}; $script:lastErrorLog=$elapsed}
+  }
+  if ($script:aiReviewEnabled) {
+   if ($reviewActivity) {Add-AiReviewSample $script:aiReview $elapsed $reviewActivity.Id $reviewActivity.Title $reviewActivity.Source $reviewActivity.App $reviewActivity.Domain}
+   else {Add-AiReviewSample $script:aiReview $elapsed '' ''}
   }
   $alert=Step-Guard $script:state $elapsed $idle $distraction $script:config
   if ($script:waitingBreak) {Add-StudySample $script:extraStats $script:extraPlan (Get-ExtraElapsed) $idle $distraction $monitorKnown $script:config.idleSeconds}
@@ -478,10 +544,11 @@ $timer.Add_Tick({
  } catch {$status.Text='Monitor error: '+$_.Exception.Message; Write-GuardLog 'timer-error' @{error=$_.Exception.Message}}
 })
 # Keep the window on the taskbar when minimized; the tray is an additional shortcut.
+. (Join-Path $PSScriptRoot 'ui/ai-review-dialog.ps1')
 . (Join-Path $PSScriptRoot 'ui/desk-theme.ps1')
 $form.ShowInTaskbar=$true
 if(Test-Path (Join-Path $PSScriptRoot 'assets/FocusRelay.ico')) {$form.Icon=New-Object Drawing.Icon((Join-Path $PSScriptRoot 'assets/FocusRelay.ico'));$tray.Icon=$form.Icon}
-$form.Add_FormClosed({if ($script:running) {Stop-Session}; $timer.Stop(); $tray.Visible=$false; $tray.Dispose(); $script:httpClient.Dispose()})
+$form.Add_FormClosed({if ($script:running) {Stop-Session}; $timer.Stop(); $tray.Visible=$false; $tray.Dispose(); $script:httpClient.Dispose(); if ($script:aiReviewKey) {$script:aiReviewKey.Dispose()}; foreach ($key in $script:aiProviderKeys.Values) {$key.Dispose()}})
 if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
  if ($DeskPreview) {
   $form.Show(); [Windows.Forms.Application]::DoEvents()
@@ -604,7 +671,10 @@ if ($SmokeTest -or $NotificationTest -or $PhoneTest -or $DeskPreview) {
   $bitmap.Dispose()
   $form.Hide()
  }
- if ($SmokeTest) {. (Join-Path $PSScriptRoot 'tests/Test-DeskView.ps1')}
+ if ($SmokeTest) {
+  . (Join-Path $PSScriptRoot 'tests/Test-DeskView.ps1')
+  . (Join-Path $PSScriptRoot 'tests/Test-AiReviewIntegration.ps1')
+ }
  'GUI and linked plan initialized; idle API: '+[FocusRelayIdle]::Seconds()
  if ($NotificationTest) {Notify-Study 'The updated notification system is ready.' 'test'; Start-Sleep -Seconds 3}
  if ($PhoneTest) {

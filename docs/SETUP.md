@@ -1,4 +1,4 @@
-﻿# Setup and technical reference
+# Setup and technical reference
 
 [Back to the project overview](../README.md)
 
@@ -142,3 +142,23 @@ The source is grouped into `src/launcher/`, `src/app/modules/`, `src/app/ui/`, a
 When upgrading the earlier flat portable layout in place, the first launch copies its root `config.json` and `logs/` into `data/` if no new settings exist. It preserves the existing ntfy topic and history; the original files remain available as a backup. Close the old version before launching FocusRelay. A shared singleton key prevents parallel old/new sessions. It intentionally retains the legacy key internally; visible app names, EXE metadata, menu text and new random topic prefixes use FocusRelay.
 
 The `--preview` command writes `data/desk-preview.png`; the UI fixture writes `data/desk-states.png`. Those use test settings, not personal records. A generated `data/` directory must never be committed or uploaded.
+
+## Optional AI session review (Windows)
+
+Open **Settings → AI review**, select a provider and enter its model API key. Leave the field empty for local review, or select **Clear provider key** to clear the selected provider's key. **Remember API key** is off by default. Enable it to encrypt the key locally for your Windows account and load it on startup. A live request is needed to verify account access. Failures show the HTTP status and a numeric provider error code when available.
+
+While review is enabled, FocusRelay samples fresh foreground app/window titles and matching browser page titles/domains during work blocks. Browser collection requires Web Watcher and an explicitly non-private event; it does not fall back to browser window titles when privacy or matching is unknown. Known idle time, breaks and stale tracking gaps are excluded. Credential/security-tool titles are excluded. No document contents, full URLs, URL query strings or background audio are collected for review. An open or playing tab alone is not proof of foreground attention.
+
+Stopping or completing a captured session saves it to **data/review-history.json**. The newest **five** sessions are retained locally, including app names, titles/domains, estimated seconds and any saved session context/rules. These survive restart; older records are replaced. AI keys and raw API requests are never saved there. **Settings → Review history** lets you choose one or more sessions, preview their individual activities, and optionally forget FocusRelay's history. ActivityWatch has its own separate storage; this command does not erase ActivityWatch records. Collection starts with sessions run after enabling the feature; it does not backfill earlier personal browsing history.
+
+At the end, describe every topic you worked on under **Session context**. In **AI rules**, choose **Study & Coursework**, **Coding & Debugging** or **Admin & Research** to load editable instructions. Select **View system prompt** to read the fixed system instructions. Edited rules are saved with an individual session's notes when the review closes.
+
+The app fills **Yes** or **No** for activities the model marks related or unrelated. Background support, uncertain activities and activities left out of the request appear first for your decision. You can change any answer or choose **Review manually** for a local review. **Show summary** adds the recorded foreground duration of the Yes answers and saves your decisions in recent session history. The live dashboard continues to report its running estimate.
+
+Before **Send for review**, uncheck anything you do not want to share. One request sends up to 40 selected activity titles, app or domain names, saved per-session context, your summary and review rules. Recognisable email addresses in activity titles are replaced with `[email]`. Check titles and your free-text notes for other sensitive information before sending. Foreground seconds remain local. The model may use credits or incur charges. The app sends the request to the selected provider and model.
+
+For a manually marked **No** activity, **Add to distraction rules** opens a confirmation showing the exact app or domain. A confirmed domain rule applies to that host and its subdomains. Existing allow rules still take priority. The model's output cannot write a rule.
+
+The built-in model is the live-tested Zhipu `glm-5.3-flash`. **Custom API** offers editable connection templates for additional providers. The verification record lists live coverage. [Zhipu `glm-5.3-flash`](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) · [OpenAI `gpt-5.4-mini`](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [Claude `claude-sonnet-4-6`](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions) · [DeepSeek `deepseek-flash`](https://api-docs.deepseek.com/)
+
+Open **Settings → AI review → Custom API**. Choose a connection template or enter the full HTTPS endpoint, model ID and provider key. Select **Chat Completions** or **Anthropic** to match the endpoint. An existing provider key can be reused with its exact template endpoint and protocol. One custom profile is supported. Its saved key is bound to the endpoint and protocol. Choose the configured profile in the review model selector.

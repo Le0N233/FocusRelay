@@ -5,6 +5,7 @@ if(!(Test-Path (Join-Path $testDataRoot 'config.json'))){Copy-Item (Join-Path $t
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+. (Join-Path $testAppRoot 'ui/dpi.ps1')
 [Windows.Forms.Application]::EnableVisualStyles()
 . (Join-Path $testAppRoot 'modules/rules-editor.ps1')
 function Assert($Condition,$Message) {if (!$Condition) {throw $Message}}
@@ -42,6 +43,14 @@ try {
  Assert ($saved.phoneTopic -eq $config.phoneTopic -and $saved.totalStudyHours -eq $config.totalStudyHours) 'Preserve other settings'
  Assert ($saved.allowedYouTubeVideoIds -ccontains 'jYtIOLm8HzQ') 'Preserve original whitelist'
  Assert ($saved.allowedYouTubeVideoIds -ccontains 'abcdefghijk') 'Save added course'
+ $domain=Get-ReviewDistractionRule ([pscustomobject]@{Source='web';Domain='Videos.Example.com';App='chrome.exe'})
+ $app=Get-ReviewDistractionRule ([pscustomobject]@{Source='app';App='Game.exe'})
+ Assert ($domain.Kind -eq 'blockedDomains' -and $domain.Value -eq 'videos.example.com') 'Use the recorded host, not the browser executable.'
+ $null=Add-ReviewDistractionRule $path $domain
+ $null=Add-ReviewDistractionRule $path $domain
+ $rules=Add-ReviewDistractionRule $path $app
+ Assert (@($rules.blockedDomains | Where-Object {$_ -eq $domain.Value}).Count -eq 1 -and $rules.blockedApps -contains 'game.exe') 'An explicit save is deduplicated and supports websites and apps.'
+ Assert ($rules.phoneTopic -eq $config.phoneTopic -and $rules.allowedYouTubeVideoIds -ccontains 'abcdefghijk') 'Preserve unrelated settings and existing allow rules.'
  $cancel=New-RulesEditor $saved $path
  try {$cancel.Numbers.idleSeconds.Value=10} finally {$cancel.Dialog.Dispose()}
  Assert ((Get-Content -Raw $path | ConvertFrom-Json).idleSeconds -eq 90) 'Closing without save preserves file'

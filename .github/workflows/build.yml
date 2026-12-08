@@ -19,6 +19,13 @@ jobs:
           $p=Start-Process -FilePath ./artifacts/FocusRelay/FocusRelay.exe -ArgumentList '--smoke-test' -Wait -PassThru
           if($p.ExitCode -ne 0){Get-Content ./artifacts/FocusRelay/data/startup-error.txt -ErrorAction SilentlyContinue; throw 'Smoke test failed'}
           Get-Content ./artifacts/FocusRelay/data/verification.txt
+      - name: Check AI review and local rule editing
+        shell: powershell
+        run: |
+          foreach ($name in 'AiReview', 'AiReviewHistory', 'RulesEditor') {
+            powershell -NoProfile -ExecutionPolicy Bypass -File "./tests/Test-$name.ps1"
+            if ($LASTEXITCODE -ne 0) { throw "Test-$name failed" }
+          }
       - name: Package without personal data
         shell: powershell
         run: ./scripts/Package.ps1

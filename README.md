@@ -6,15 +6,27 @@ I built this personal project for coursework, side projects and other computer-b
 
 **Windows x64 · Portable EXE · AI-assisted development**
 
-![Desktop interface with work planning, an illustrated desk, timer and activity summary](assets/app-preview.png)
+## Optional post-session AI relevance review
 
-*The current desktop interface, shown with an empty session rather than personal activity records.*
+**Live reminders** run on deterministic local rules using foreground activity and keyboard or mouse idle time. They continue to work with AI review disabled.
+
+**After a session**, choose which activity titles and app or domain names to share, describe your goal and optionally send them to your configured LLM provider. Choose an editable prompt template for **Study & Coursework**, **Coding & Debugging** or **Admin & Research**. The fixed system prompt treats activity metadata as untrusted input and asks for relevance suggestions based on the stated goal.
+
+FocusRelay fills clear **Yes / No** suggestions and leaves uncertain activities for you to decide. Every answer is editable. It adds the recorded foreground seconds locally after you confirm the answers. This is a relevance review of recorded activity and cannot measure attention or learning. After manually marking an activity **No**, you can explicitly confirm adding its domain or app to local distraction reminders.
+
+![Session review with synthetic CSV import activities and an OpenAI model selected](assets/ai-review-preview.png)
+
+*Offline UI fixture with synthetic titles. See the verification record for live provider coverage.* [AI review setup](docs/SETUP.md#optional-ai-session-review-windows) · [Verification](docs/VALIDATION.md#ai-relevance-review)
 
 ## Why I built it
 
 A timer can tell me a work block has ended without knowing whether I have finished the task in front of me. If a break starts automatically while I am still working, part of that break is already gone by the time I stop.
 
 I wanted to finish a task without losing my break, adjust reminders to different activities, and receive a nudge on my phone when away from the computer. I tested the tool in my own routine and refined both the workflow and interface.
+
+![Desktop interface with work planning, an illustrated desk, timer and activity summary](assets/app-preview.png)
+
+*The desktop interface with an empty session.*
 
 ## Changes shaped by actual use
 
@@ -50,7 +62,7 @@ I defined the goals and requirements, decided how the workflow should behave, te
 
 I used **Codex** to research open-source options and perform much of the coding. My responsibility was to evaluate the result and decide what needed to change. ActivityWatch supplies the activity records, while ntfy supplies the optional phone notification channel.
 
-**AI-assisted development describes how the application was built. It does not use an AI model to detect attention.**
+The optional post-session integration uses a provider API for relevance suggestions. The live timer and reminder engine use local rules.
 
 ## Run the Windows app
 

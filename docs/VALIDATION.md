@@ -1,8 +1,29 @@
-﻿# Verification record
+# Verification record
 
 [Project overview](../README.md) · [Setup and troubleshooting](SETUP.md)
 
-Checked on **13 November 2026** against the prepared **1.2.0 Windows x64** build. Testing used disposable copies with fresh example settings; personal configuration and activity logs were not modified. No real phone push was sent.
+The timer and reminder baseline below was checked on **13 November 2026** against **1.2.0 Windows x64**. The **AI relevance review** section records later verification of the current source. Automated checks use disposable data.
+
+## AI relevance review
+
+Checked on **8 December 2026** with Windows PowerShell 5.1. These fixtures make no provider calls.
+
+| Fixture | Coverage |
+| --- | --- |
+| [`Test-AiReview.ps1`](../tests/Test-AiReview.ps1) | Official endpoint and request shapes, custom endpoints, Anthropic response normalisation, wrapped JSON fallback, invalid response handling, email redaction and simulated classifications |
+| [`Test-AiReviewLayout.ps1`](../tests/Test-AiReviewLayout.ps1) | Review layout fixtures at 100%, 125%, 150% and 200%; scenario selection, Yes/No overrides and the confirmed total |
+| [`Test-AiReviewIntegration.ps1`](../tests/Test-AiReviewIntegration.ps1) | Runs in the EXE smoke test. Exercises timer capture with synthetic foreground app and browser events, privacy exclusions and history reload |
+| [`Test-AiReviewHistory.ps1`](../tests/Test-AiReviewHistory.ps1) and [`Test-RulesEditor.ps1`](../tests/Test-RulesEditor.ps1) | Local history and decision persistence, rule target validation, duplicate prevention and preservation of existing settings and allow rules |
+
+### Live provider coverage
+
+| Provider | Verified behaviour |
+| --- | --- |
+| Zhipu `glm-5.3-flash` | On 5 December 2026, a real FocusRelay request returned classifications for eight public test videos. Three learning items were marked related, three entertainment items were marked unrelated, lo-fi required a decision, and an ambiguous classical recording was marked unrelated. The recording result motivated a clearer default rule for instrumental audio. The first playback pass captured three of eight records and additional foreground playback was needed to capture the rest. |
+| OpenAI `gpt-5.4-mini`, Claude `claude-sonnet-4-6`, DeepSeek `deepseek-flash` | Model IDs checked in official documentation. Offline request and response fixtures passed. Authenticated requests with these providers are pending. |
+| Custom API | Request and response fixtures cover compatible protocols. No live custom endpoint tested. |
+
+The README screenshot is generated with synthetic records and an illustrative OpenAI selection. Reproduce it with `powershell -NoProfile -File tests/Test-AiReviewLayout.ps1 -Preview -CapturePath assets/ai-review-preview.png`.
 
 ## Passed automated checks
 
@@ -57,4 +78,3 @@ Passing fixtures and connecting to the server are not a claim that all these man
 ## FocusRelay 1.3 structure and name update
 
 The organized EXE passed the inherited timer, accounting, phone-transition, taskbar and desk-state fixtures. All six standalone module/editor suites passed after their paths moved. A native 150% preview was generated with FocusRelay branding. These checks cover the restructuring and do not resolve the ActivityWatch freshness limitation above.
-
